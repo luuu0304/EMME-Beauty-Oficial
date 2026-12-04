@@ -678,6 +678,9 @@ function abrirModalTurno() {
     empleadaPreseleccionadaGrilla = '';
 
     document.getElementById('modalNuevoTurno').querySelector('h2').textContent = 'Agendar Nuevo Turno';
+    const btnGuardarModal = document.querySelector('#modalNuevoTurno .modal-footer .btn-primary');
+    if (btnGuardarModal) btnGuardarModal.textContent = 'Agendar';
+
     document.getElementById('idTurnoAEditarOculto').value = '';
     document.getElementById('btnNuevaClientaExpress').style.display = 'block';
     document.getElementById('selectClientaTurno').disabled = false;
@@ -716,7 +719,11 @@ function abrirModalTurno() {
         selectEmpleada.style.backgroundColor = '#f8f9fa';
     }
     if (inputFecha) {
-        inputFecha.value = document.getElementById('fechaAgendaInput')?.value || '';
+        const hoyObj = new Date();
+        const hoyStr = `${hoyObj.getFullYear()}-${String(hoyObj.getMonth() + 1).padStart(2, '0')}-${String(hoyObj.getDate()).padStart(2, '0')}`;
+        inputFecha.setAttribute('min', hoyStr);
+        const fechaAgenda = document.getElementById('fechaAgendaInput')?.value || '';
+        inputFecha.value = (fechaAgenda && fechaAgenda >= hoyStr) ? fechaAgenda : hoyStr;
     }
     if (selectHora) {
         selectHora.innerHTML = '<option value="">Elija fecha y profesional...</option>';
@@ -811,6 +818,8 @@ async function abrirEdicionTurno() {
         cerrarModalDetalleTurno();
         
         document.getElementById('modalNuevoTurno').querySelector('h2').textContent = 'Editar Turno';
+        const btnGuardarModal = document.querySelector('#modalNuevoTurno .modal-footer .btn-primary');
+        if (btnGuardarModal) btnGuardarModal.textContent = 'Guardar cambios';
         document.getElementById('idTurnoAEditarOculto').value = turno.Id_Turno;
 
         if (grupoExpress && grupoSeleccion) {
@@ -837,7 +846,11 @@ async function abrirEdicionTurno() {
         horaPreseleccionadaGrilla = horaTurnoStr;
         empleadaPreseleccionadaGrilla = String(turno.Id_Empleada);
 
-        document.getElementById('fechaTurnoInput').value = formatoFechaSQL(fechaObj);
+        const inputFechaEdicion = document.getElementById('fechaTurnoInput');
+        if (inputFechaEdicion) {
+            inputFechaEdicion.removeAttribute('min');
+            inputFechaEdicion.value = formatoFechaSQL(fechaObj);
+        }
 
         document.getElementById('areaTurno').value = turno.Id_Area;
         filtrarServiciosPorAreaEnModal(true); 
@@ -886,7 +899,11 @@ async function cargarAreasEnModalTurno() {
 }
 
 function filtrarServiciosPorAreaEnModal(preservarEmpleada = false) {
-    const idAreaSeleccionada = document.getElementById('areaTurno').value;
+    const selectAreaEl = document.getElementById('areaTurno');
+    const idAreaSeleccionada = selectAreaEl.value;
+    const textoAreaSeleccionada = selectAreaEl.selectedIndex >= 0
+        ? selectAreaEl.options[selectAreaEl.selectedIndex].textContent.trim().toLowerCase()
+        : '';
     const selectServicio = document.getElementById('servicioTurno');
     const selectEmpleada = document.getElementById('empleadaTurno');
     
@@ -896,7 +913,16 @@ function filtrarServiciosPorAreaEnModal(preservarEmpleada = false) {
         ? (empleadasAgendaGlobal || []).find(e => String(e.Id_Empleada) === String(empleadaPreseleccionadaGrilla))
         : null;
 
-    if ((preservarEmpleada || empleadaPreseleccionadaGrilla) && empPreseleccionada) {
+    let empCompatibleConArea = Boolean(empPreseleccionada);
+    if (empPreseleccionada && idAreaSeleccionada && textoAreaSeleccionada && !preservarEmpleada) {
+        const areasEmp = (empPreseleccionada.Areas || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
+        empCompatibleConArea = areasEmp.includes(textoAreaSeleccionada);
+        if (!empCompatibleConArea) {
+            empleadaPreseleccionadaGrilla = '';
+        }
+    }
+
+    if ((preservarEmpleada || empleadaPreseleccionadaGrilla) && empPreseleccionada && empCompatibleConArea) {
         const nombreProf = empPreseleccionada.Nombre_Ap || `${empPreseleccionada.Nombre || ''} ${empPreseleccionada.Apellido || ''}`.trim();
         selectEmpleada.innerHTML = `<option value="${empPreseleccionada.Id_Empleada}" selected>${nombreProf}</option>`;
         selectEmpleada.value = String(empPreseleccionada.Id_Empleada);
@@ -904,8 +930,10 @@ function filtrarServiciosPorAreaEnModal(preservarEmpleada = false) {
         selectEmpleada.style.backgroundColor = '#ffffff';
     } else {
         selectEmpleada.innerHTML = '<option value="">Primero elija un servicio...</option>';
+        selectEmpleada.value = '';
         selectEmpleada.disabled = true;
         selectEmpleada.style.backgroundColor = '#f8f9fa';
+        cargarHorariosDisponibles();
     }
 
     if (!idAreaSeleccionada) {
@@ -934,8 +962,10 @@ async function filtrarProfesionalesPorServicio() {
     
     if (!idServicio) {
         selectEmpleada.innerHTML = '<option value="">Elegí el servicio primero...</option>';
+        selectEmpleada.value = '';
         selectEmpleada.disabled = true;
         selectEmpleada.style.backgroundColor = "#f8f9fa";
+        await cargarHorariosDisponibles();
         return;
     }
 
@@ -947,14 +977,18 @@ async function filtrarProfesionalesPorServicio() {
         
         if (empleadasHabilitadas.length === 0) {
             selectEmpleada.innerHTML = '<option value="">Ninguna profesional habilitada</option>';
+            selectEmpleada.value = '';
             selectEmpleada.disabled = true;
+            selectEmpleada.style.backgroundColor = "#f8f9fa";
+            empleadaPreseleccionadaGrilla = '';
+            await cargarHorariosDisponibles();
             return;
         }
 
         empleadasHabilitadas.forEach(emp => {
             const opcion = document.createElement('option');
             opcion.value = emp.Id_Empleada;
-            opcion.textContent = `${emp.Nombre} ${emp.Apellido}`;
+            opcion.textContent = `${emp.Nombre || ''} ${emp.Apellido || ''}`.trim();
             selectEmpleada.appendChild(opcion);
         });
         
@@ -967,6 +1001,10 @@ async function filtrarProfesionalesPorServicio() {
         } else if (empleadasHabilitadas.length === 1) {
             selectEmpleada.value = String(empleadasHabilitadas[0].Id_Empleada);
             empleadaPreseleccionadaGrilla = String(empleadasHabilitadas[0].Id_Empleada);
+            await cargarHorariosDisponibles();
+        } else {
+            selectEmpleada.value = '';
+            empleadaPreseleccionadaGrilla = '';
             await cargarHorariosDisponibles();
         }
         
@@ -1012,6 +1050,13 @@ async function guardarTurno() {
 
     if (!idEmpleada || !idServicio || !fecha || !hora) {
         mostrarNotificacion("¡Por favor completá todos los campos para agendar el turno!", "warning");
+        return;
+    }
+
+    const inputSenaTurno = document.getElementById('senaTurnoInput');
+    const montoSena = inputSenaTurno && inputSenaTurno.value ? parseFloat(inputSenaTurno.value) : 0;
+    if (!idAEditar && (isNaN(montoSena) || montoSena < 0)) {
+        mostrarNotificacion("El monto de la seña no puede ser negativo.", "warning");
         return;
     }
 
@@ -1087,9 +1132,6 @@ async function guardarTurno() {
             }
         }
 
-        const inputSenaTurno = document.getElementById('senaTurnoInput');
-        const montoSena = inputSenaTurno && inputSenaTurno.value ? parseFloat(inputSenaTurno.value) : 0;
-
         const fechaHoraCompleta = `${fecha}T${hora}:00`;
         
         const datosFinales = idAEditar ? {
@@ -1121,9 +1163,7 @@ async function guardarTurno() {
                 if (inputFechaAgenda && fecha) {
                     inputFechaAgenda.value = fecha;
                 }
-                if (usaExpress) {
-                    await cargarClientas();
-                }
+                await cargarClientas();
                 await actualizarAgendaActiva();
                 if (!idAEditar && montoSena > 0) {
                     cargarDatosDashboard();
@@ -1697,7 +1737,7 @@ function abrirModalTurnosAgrupados(turnos, fechaSlot = '', horaSlot = '') {
         tarjeta.style.padding = '15px';
         tarjeta.style.border = '1px solid #eee';
         tarjeta.style.borderRadius = '8px';
-        tarjeta.style.borderLeft = `4px solid ${turno.Color ? turno.Color.split(' | ')[0] : '#f6c23e'}`;
+        tarjeta.style.borderLeft = '4px solid #f6c23e';
         tarjeta.style.backgroundColor = '#fafafa';
         tarjeta.style.cursor = esRolEmpleada ? 'default' : 'pointer'; 
 
@@ -2699,9 +2739,8 @@ async function guardarDetallesTurno() {
         
         if (respuesta.ok) {
             mostrarNotificacion("¡Detalles guardados!", "success");
-            setTimeout(() => {
-                window.location.reload();
-            }, 1000);
+            cerrarModalDetalleTurno();
+            await actualizarAgendaActiva();
         } else {
             mostrarNotificacion("Hubo un error al guardar.", "error");
         }
@@ -3399,6 +3438,31 @@ async function cargarClientas() {
     }
 }
 
+function agendarTurnoDesdeClientaId(idClienta) {
+    const clienta = (listaGlobalClientas || []).find(c => String(c.Id_Clienta) === String(idClienta));
+    if (!clienta) return;
+    agendarTurnoRapido(clienta.Id_Clienta, clienta.Nombre || '', clienta.Apellido || '');
+}
+
+function verPerfilDesdeClientaId(idClienta) {
+    const clienta = (listaGlobalClientas || []).find(c => String(c.Id_Clienta) === String(idClienta));
+    if (!clienta) return;
+    verPerfilClienta(clienta.Id_Clienta, clienta.Nombre || '', clienta.Apellido || '');
+}
+
+function editarClientaDesdeId(idClienta) {
+    const clienta = (listaGlobalClientas || []).find(c => String(c.Id_Clienta) === String(idClienta));
+    if (!clienta) return;
+    abrirModalEditarClienta(
+        clienta.Id_Clienta,
+        clienta.Nombre || '',
+        clienta.Apellido || '',
+        clienta.Fecha_Nac || '',
+        clienta.Telefono || '',
+        clienta.Observacion || ''
+    );
+}
+
 function renderizarClientas(clientasParaMostrar) {
     const contenedorTarjetas = document.getElementById('vistaClientasTarjetas');
     const tbodyLista = document.getElementById('tablaClientasBody');
@@ -3424,14 +3488,16 @@ function renderizarClientas(clientasParaMostrar) {
                 fechaNac = fechaLocal.toLocaleDateString('es-AR', { day: '2-digit', month: 'long' });
             }
         }
-        const iniciales = `${clienta.Nombre[0]}${clienta.Apellido[0]}`.toUpperCase();
+        const iniNombre = (clienta.Nombre || '').trim().charAt(0).toUpperCase();
+        const iniApellido = (clienta.Apellido || '').trim().charAt(0).toUpperCase();
+        const iniciales = (iniNombre + iniApellido) || 'C';
 
         const tarjetaHTML = `
             <div class="card item-clienta-busqueda"> 
                 <div class="card-header">
                     <div class="avatar">${iniciales}</div>
                     <div class="client-info">
-                        <h3 class="nombre-para-buscar">${clienta.Nombre} ${clienta.Apellido}</h3>
+                        <h3 class="nombre-para-buscar">${clienta.Nombre || ''} ${clienta.Apellido || ''}</h3>
                         <span>Cumple: ${fechaNac}</span>
                     </div>
                 </div>
@@ -3440,9 +3506,9 @@ function renderizarClientas(clientasParaMostrar) {
                     <p>Teléfono: <strong>${clienta.Telefono || '-'}</strong></p>
                 </div>
                <div class="card-actions" style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 15px; justify-content: center; gap: 10px; display: flex;">
-                    <button class="btn-icon" style="color: var(--mostaza); font-weight: bold;" onclick="agendarTurnoRapido('${clienta.Id_Clienta}', '${clienta.Nombre}', '${clienta.Apellido}')">+ Turno</button>
-                    <button class="btn-icon" onclick="verPerfilClienta('${clienta.Id_Clienta}', '${clienta.Nombre}', '${clienta.Apellido}')">Ver</button>
-                    <button class="btn-icon" onclick="abrirModalEditarClienta('${clienta.Id_Clienta}', '${clienta.Nombre}', '${clienta.Apellido}', '${clienta.Fecha_Nac}', '${clienta.Telefono}', '${clienta.Observacion}')">Editar</button>
+                    <button class="btn-icon" style="color: var(--mostaza); font-weight: bold;" onclick="agendarTurnoDesdeClientaId(${Number(clienta.Id_Clienta)})">+ Turno</button>
+                    <button class="btn-icon" onclick="verPerfilDesdeClientaId(${Number(clienta.Id_Clienta)})">Ver</button>
+                    <button class="btn-icon" onclick="editarClientaDesdeId(${Number(clienta.Id_Clienta)})">Editar</button>
                 </div>
             </div>
         `;
@@ -3450,14 +3516,14 @@ function renderizarClientas(clientasParaMostrar) {
 
         const filaHTML = `
             <tr class="item-clienta-busqueda" style="border-bottom: 1px solid #eee;">
-                <td style="padding: 11px 14px; font-weight: bold; color: #333;" class="nombre-para-buscar">${clienta.Nombre} ${clienta.Apellido}</td>
+                <td style="padding: 11px 14px; font-weight: bold; color: #333;" class="nombre-para-buscar">${clienta.Nombre || ''} ${clienta.Apellido || ''}</td>
                 <td style="padding: 11px 14px;">${clienta.Telefono || '-'}</td>
                 <td style="padding: 11px 14px;">${clienta.Observacion || '-'}</td>
                 <td style="padding: 11px 14px;">${fechaNac}</td>
                 <td style="padding: 11px 14px; text-align: center;">
-                    <button class="btn-icon" style="color: var(--mostaza); font-weight: bold;" onclick="agendarTurnoRapido('${clienta.Id_Clienta}', '${clienta.Nombre}', '${clienta.Apellido}')">+ Turno</button>
-                    <button class="btn-icon" title="Ver Historial" onclick="verPerfilClienta('${clienta.Id_Clienta}', '${clienta.Nombre}', '${clienta.Apellido}')">Ver</button>
-                    <button class="btn-icon" title="Editar" onclick="abrirModalEditarClienta('${clienta.Id_Clienta}', '${clienta.Nombre}', '${clienta.Apellido}', '${clienta.Fecha_Nac}', '${clienta.Telefono}', '${clienta.Observacion}')">Editar</button>
+                    <button class="btn-icon" style="color: var(--mostaza); font-weight: bold;" onclick="agendarTurnoDesdeClientaId(${Number(clienta.Id_Clienta)})">+ Turno</button>
+                    <button class="btn-icon" title="Ver Historial" onclick="verPerfilDesdeClientaId(${Number(clienta.Id_Clienta)})">Ver</button>
+                    <button class="btn-icon" title="Editar" onclick="editarClientaDesdeId(${Number(clienta.Id_Clienta)})">Editar</button>
                 </td>
             </tr>
         `;
@@ -3723,10 +3789,7 @@ document.addEventListener('DOMContentLoaded', () => {
     inputBuscarClienta.addEventListener('input', (e) => {
         const val = e.target.value;
         if (btnLimpiar) btnLimpiar.style.display = val ? 'flex' : 'none';
-        
-        if (!val.trim()) {
-            inputClientaOculto.value = '';
-        }
+        inputClientaOculto.value = '';
         renderizarLista(val);
     });
 
