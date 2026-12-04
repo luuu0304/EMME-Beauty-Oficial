@@ -813,6 +813,13 @@ async function abrirEdicionTurno() {
         document.getElementById('modalNuevoTurno').querySelector('h2').textContent = 'Editar Turno';
         document.getElementById('idTurnoAEditarOculto').value = turno.Id_Turno;
 
+        if (grupoExpress && grupoSeleccion) {
+            grupoExpress.style.display = 'none';
+            grupoSeleccion.style.display = 'block';
+            if (inputNombreExpress) inputNombreExpress.value = '';
+            if (inputApellidoExpress) inputApellidoExpress.value = '';
+        }
+
         document.getElementById('selectClientaTurno').value = turno.Id_Clienta;
         document.getElementById('inputBuscarClientaTurno').value = turno.NombreClienta;
         document.getElementById('inputBuscarClientaTurno').disabled = true;
@@ -968,11 +975,22 @@ async function filtrarProfesionalesPorServicio() {
     }
 }
 
+let guardandoTurnoEnCurso = false;
+
 async function guardarTurno() {
+    if (guardandoTurnoEnCurso) return;
+
+    const idAEditar = document.getElementById('idTurnoAEditarOculto').value;
     let idClientaFinal;
     const grupoExpress = document.getElementById('grupoClientaExpress');
 
-    if (grupoExpress && (grupoExpress.style.display === 'block' || grupoExpress.style.display === '')) {
+    const idServicio = document.getElementById('servicioTurno').value;
+    const idEmpleada = document.getElementById('empleadaTurno').value;
+    const fecha = document.getElementById('fechaTurnoInput').value;
+    const hora = document.getElementById('horaTurnoInput').value;
+
+    const usaExpress = !idAEditar && grupoExpress && grupoExpress.style.display === 'block';
+    if (usaExpress) {
         const inputNombreExpress = document.getElementById('nombreExpress');
         const inputApellidoExpress = document.getElementById('apellidoExpress');
         
@@ -983,26 +1001,6 @@ async function guardarTurno() {
             mostrarNotificacion("Por favor, completá nombre y apellido de la nueva clienta.", "warning");
             return; 
         }
-        
-        try {
-            const respuestaClienta = await fetch('/api/clientas', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ Nombre: nombreExp, Apellido: apellidoExp, Telefono: "", Email: "" })
-            });
-
-            if (respuestaClienta.ok) {
-                const dataClienta = await respuestaClienta.json();
-                idClientaFinal = dataClienta.id || dataClienta.Id_Clienta; 
-            } else {
-                mostrarNotificacion("Hubo un error al registrar la clienta nueva.", "error");
-                return;
-            }
-        } catch (error) {
-            console.error("Error creando clienta:", error);
-            mostrarNotificacion("No se pudo conectar con el servidor.", "error");
-            return;
-        }
     } else {
         const selectClienta = document.getElementById('selectClientaTurno');
         idClientaFinal = selectClienta ? selectClienta.value : null;
@@ -1012,98 +1010,135 @@ async function guardarTurno() {
         }
     }
 
-    const idServicio = document.getElementById('servicioTurno').value;
-    const idEmpleada = document.getElementById('empleadaTurno').value;
-    const fecha = document.getElementById('fechaTurnoInput').value;
-    const hora = document.getElementById('horaTurnoInput').value;
-
-    if (!idClientaFinal || !idEmpleada || !idServicio || !fecha || !hora) {
+    if (!idEmpleada || !idServicio || !fecha || !hora) {
         mostrarNotificacion("¡Por favor completá todos los campos para agendar el turno!", "warning");
         return;
     }
 
+    guardandoTurnoEnCurso = true;
+    const btnGuardarModal = document.querySelector('#modalNuevoTurno .modal-footer .btn-primary');
+    if (btnGuardarModal) btnGuardarModal.disabled = true;
+
     try {
-        const resHorarios = await fetch('/api/horarios');
-        const horariosVal = await resHorarios.json();
+        try {
+            const resHorarios = await fetch('/api/horarios');
+            const horariosVal = await resHorarios.json();
+            
+            const idDia = obtenerIdDiaSemana(fecha);
+            const horarioDiaElegido = horariosVal.find(h => h.Id_Horario === idDia);
+
+            if (!horarioDiaElegido || !horarioDiaElegido.Laborable) {
+                mostrarNotificacion("El local se encuentra cerrado el día seleccionado.", "warning");
+                return; 
+            }
+
+            const ap1 = limpiarHoraSQL(horarioDiaElegido.Hora_Apertura_1);
+            const ci1 = limpiarHoraSQL(horarioDiaElegido.Hora_Cierre_1);
+            const ap2 = limpiarHoraSQL(horarioDiaElegido.Hora_Apertura_2);
+            const ci2 = limpiarHoraSQL(horarioDiaElegido.Hora_Cierre_2);
+
+            const [hTurno, mTurno] = hora.split(':').map(Number);
+            const minTurno = hTurno * 60 + mTurno;
+
+            let enTurno1 = false;
+            let enTurno2 = false;
+
+            if (ap1 && ci1) {
+                const minAp1 = parseInt(ap1.split(':')[0]) * 60 + parseInt(ap1.split(':')[1]);
+                const minCi1 = parseInt(ci1.split(':')[0]) * 60 + parseInt(ci1.split(':')[1]);
+                if (minTurno >= minAp1 && minTurno < minCi1) enTurno1 = true;
+            }
+
+            if (ap2 && ci2) {
+                const minAp2 = parseInt(ap2.split(':')[0]) * 60 + parseInt(ap2.split(':')[1]);
+                const minCi2 = parseInt(ci2.split(':')[0]) * 60 + parseInt(ci2.split(':')[1]);
+                if (minTurno >= minAp2 && minTurno < minCi2) enTurno2 = true;
+            }
+
+            if (!enTurno1 && !enTurno2) {
+                mostrarNotificacion("El horario seleccionado está fuera de la franja de atención de este día.", "warning");
+                return; 
+            }
+        } catch (err) {
+            console.error("Error al validar horarios dinámicos:", err);
+        }
+
+        if (usaExpress) {
+            const nombreExp = document.getElementById('nombreExpress')?.value.trim() || '';
+            const apellidoExp = document.getElementById('apellidoExpress')?.value.trim() || '';
+            try {
+                const respuestaClienta = await fetch('/api/clientas', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ Nombre: nombreExp, Apellido: apellidoExp, Telefono: "", Email: "" })
+                });
+
+                if (respuestaClienta.ok) {
+                    const dataClienta = await respuestaClienta.json();
+                    idClientaFinal = dataClienta.id || dataClienta.Id_Clienta; 
+                } else {
+                    mostrarNotificacion("Hubo un error al registrar la clienta nueva.", "error");
+                    return;
+                }
+            } catch (error) {
+                console.error("Error creando clienta:", error);
+                mostrarNotificacion("No se pudo conectar con el servidor.", "error");
+                return;
+            }
+        }
+
+        const inputSenaTurno = document.getElementById('senaTurnoInput');
+        const montoSena = inputSenaTurno && inputSenaTurno.value ? parseFloat(inputSenaTurno.value) : 0;
+
+        const fechaHoraCompleta = `${fecha}T${hora}:00`;
         
-        const idDia = obtenerIdDiaSemana(fecha);
-        const horarioDiaElegido = horariosVal.find(h => h.Id_Horario === idDia);
+        const datosFinales = idAEditar ? {
+            Id_Servicio: parseInt(idServicio),
+            Id_Empleada: parseInt(idEmpleada),
+            Fecha_Hora: fechaHoraCompleta
+        } : {
+            Id_Clienta: parseInt(idClientaFinal), 
+            Id_Empleada: parseInt(idEmpleada),
+            Id_Servicio: parseInt(idServicio),
+            Fecha_Hora: fechaHoraCompleta,
+            Sena_Monto: montoSena 
+        };
 
-        if (!horarioDiaElegido || !horarioDiaElegido.Laborable) {
-            mostrarNotificacion("El local se encuentra cerrado el día seleccionado.", "warning");
-            return; 
+        const url = idAEditar ? `/api/turnos/${idAEditar}` : '/api/turnos';
+        const metodo = idAEditar ? 'PUT' : 'POST';
+
+        try {
+            const respuesta = await fetch(url, {
+                method: metodo,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(datosFinales)
+            });
+
+            if (respuesta.ok) {
+                mostrarNotificacion(idAEditar ? "Turno modificado con éxito." : "Turno agendado con éxito.", "success");
+                cerrarModalTurno();
+                const inputFechaAgenda = document.getElementById('fechaAgendaInput');
+                if (inputFechaAgenda && fecha) {
+                    inputFechaAgenda.value = fecha;
+                }
+                if (usaExpress) {
+                    await cargarClientas();
+                }
+                await actualizarAgendaActiva();
+                if (!idAEditar && montoSena > 0) {
+                    cargarDatosDashboard();
+                }
+            } else {
+                const mensajeError = await respuesta.text();
+                mostrarNotificacion(`Error: ${mensajeError}`, "error");
+            }
+        } catch (error) {
+            console.error("Error enviando el turno:", error);
+            mostrarNotificacion("No se pudo conectar con el servidor.", "error");
         }
-
-        const ap1 = limpiarHoraSQL(horarioDiaElegido.Hora_Apertura_1);
-        const ci1 = limpiarHoraSQL(horarioDiaElegido.Hora_Cierre_1);
-        const ap2 = limpiarHoraSQL(horarioDiaElegido.Hora_Apertura_2);
-        const ci2 = limpiarHoraSQL(horarioDiaElegido.Hora_Cierre_2);
-
-        const [hTurno, mTurno] = hora.split(':').map(Number);
-        const minTurno = hTurno * 60 + mTurno;
-
-        let enTurno1 = false;
-        let enTurno2 = false;
-
-        if (ap1 && ci1) {
-            const minAp1 = parseInt(ap1.split(':')[0]) * 60 + parseInt(ap1.split(':')[1]);
-            const minCi1 = parseInt(ci1.split(':')[0]) * 60 + parseInt(ci1.split(':')[1]);
-            if (minTurno >= minAp1 && minTurno < minCi1) enTurno1 = true;
-        }
-
-        if (ap2 && ci2) {
-            const minAp2 = parseInt(ap2.split(':')[0]) * 60 + parseInt(ap2.split(':')[1]);
-            const minCi2 = parseInt(ci2.split(':')[0]) * 60 + parseInt(ci2.split(':')[1]);
-            if (minTurno >= minAp2 && minTurno < minCi2) enTurno2 = true;
-        }
-
-        if (!enTurno1 && !enTurno2) {
-            mostrarNotificacion("El horario seleccionado está fuera de la franja de atención de este día.", "warning");
-            return; 
-        }
-    } catch (err) {
-        console.error("Error al validar horarios dinámicos:", err);
-    }
-
-    const idAEditar = document.getElementById('idTurnoAEditarOculto').value;
-    const inputSenaTurno = document.getElementById('senaTurnoInput');
-    const montoSena = inputSenaTurno && inputSenaTurno.value ? parseFloat(inputSenaTurno.value) : 0;
-
-    const fechaHoraCompleta = `${fecha}T${hora}:00`;
-    
-    const datosFinales = idAEditar ? {
-        Id_Servicio: parseInt(idServicio),
-        Id_Empleada: parseInt(idEmpleada),
-        Fecha_Hora: fechaHoraCompleta
-    } : {
-        Id_Clienta: parseInt(idClientaFinal), 
-        Id_Empleada: parseInt(idEmpleada),
-        Id_Servicio: parseInt(idServicio),
-        Fecha_Hora: fechaHoraCompleta,
-        Sena_Monto: montoSena 
-    };
-
-    const url = idAEditar ? `/api/turnos/${idAEditar}` : '/api/turnos';
-    const metodo = idAEditar ? 'PUT' : 'POST';
-
-    try {
-        const respuesta = await fetch(url, {
-            method: metodo,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(datosFinales)
-        });
-
-        if (respuesta.ok) {
-            mostrarNotificacion(idAEditar ? "Turno modificado con éxito." : "Turno agendado con éxito.", "success");
-            cerrarModalTurno();
-            setTimeout(() => { location.reload(); }, 1200);
-        } else {
-            const mensajeError = await respuesta.text();
-            mostrarNotificacion(`Error: ${mensajeError}`, "error");
-        }
-    } catch (error) {
-        console.error("Error enviando el turno:", error);
-        mostrarNotificacion("No se pudo conectar con el servidor.", "error");
+    } finally {
+        guardandoTurnoEnCurso = false;
+        if (btnGuardarModal) btnGuardarModal.disabled = false;
     }
 }
 
@@ -1875,11 +1910,13 @@ async function cargarTurnosAgenda() {
     const inputFecha = document.getElementById('fechaAgendaInput');
     if (!inputFecha || !inputFecha.value) return;
 
+    const rolUsuario = localStorage.getItem('emme_rol');
+
     try {
         const respuesta = await fetch(`/api/turnos/fecha/${inputFecha.value}`);
         const turnos = await respuesta.json();
 
-        document.querySelectorAll('.turno-card').forEach(card => card.remove());
+        document.querySelectorAll('#agendaBody .turno-card').forEach(card => card.remove());
         document.querySelectorAll('#agendaBody .agenda-celda').forEach(celda => {
             delete celda.dataset.ocupado;
         });
@@ -1894,7 +1931,7 @@ async function cargarTurnosAgenda() {
             const minutosCelda = minutosReales < 30 ? '00' : '30';
             const horaFormateada = `${horas}:${minutosCelda}`;
             
-            const celdaDestino = document.querySelector(`.agenda-celda[data-hora="${horaFormateada}"][data-id-empleada="${turno.Id_Empleada}"]`);
+            const celdaDestino = document.querySelector(`#agendaBody .agenda-celda[data-hora="${horaFormateada}"][data-id-empleada="${turno.Id_Empleada}"]`);
 
             // Marcar todos los bloques de 30 min que cubre el turno como ocupados
             const duracionMin = Number(turno.Duracion_Minutos || 30);
@@ -1902,7 +1939,7 @@ async function cargarTurnosAgenda() {
             for (let m = inicioMin; m < inicioMin + duracionMin; m += 30) {
                 const hBloque = Math.floor(m / 60).toString().padStart(2, '0');
                 const mBloque = (m % 60).toString().padStart(2, '0');
-                const celdaCubierta = document.querySelector(`.agenda-celda[data-hora="${hBloque}:${mBloque}"][data-id-empleada="${turno.Id_Empleada}"]`);
+                const celdaCubierta = document.querySelector(`#agendaBody .agenda-celda[data-hora="${hBloque}:${mBloque}"][data-id-empleada="${turno.Id_Empleada}"]`);
                 if (celdaCubierta) celdaCubierta.dataset.ocupado = 'true';
             }
 
@@ -1963,8 +2000,8 @@ async function cargarTurnosAgenda() {
 
                 // Inyectamos el título, el detalle y ahora el nuevo badge
                 tarjeta.innerHTML = `
-                    <div class="turno-titulo" style="font-weight: 600; color: #333; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Clienta}</div>
-                    <div class="turno-detalle" style="color: #666; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Servicio}</div>
+                    <div class="turno-titulo" style="font-weight: 600; color: #333; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Clienta || 'Clienta'}</div>
+                    <div class="turno-detalle" style="color: #666; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Servicio || 'Servicio'}</div>
                     ${badgeHTML}
                 `;
 
@@ -2016,7 +2053,12 @@ async function cargarHorariosDisponibles() {
 
         const extraerMinutos = (fechaSql) => {
             if (!fechaSql) return null;
+            if (typeof fechaSql === 'string' && !fechaSql.includes('T') && fechaSql.includes(':')) {
+                const [h, m] = fechaSql.split(':').map(Number);
+                if (!isNaN(h) && !isNaN(m)) return h * 60 + m;
+            }
             const fecha = new Date(fechaSql);
+            if (isNaN(fecha.getTime())) return null;
             return fecha.getHours() * 60 + fecha.getMinutes();
         };
 
@@ -2038,14 +2080,19 @@ async function cargarHorariosDisponibles() {
         }
 
         const idAEditar = document.getElementById('idTurnoAEditarOculto')?.value;
+        const idServicioSel = document.getElementById('servicioTurno')?.value;
+        const servicioSel = (listaServiciosGlobal || []).find(s => String(s.Id_Servicio) === String(idServicioSel));
+        const duracionNuevoTurno = Number(servicioSel?.Duracion_Minutos) || 30;
 
         const horariosFiltrados = horariosPosibles.filter(minutoEvaluado => {
+            const finNuevoTurno = minutoEvaluado + duracionNuevoTurno;
             const estaOcupado = turnosOcupados.some(turno => {
                 if (idAEditar && turno.Id_Turno == idAEditar) return false;
                 const inicioOcupado = extraerMinutos(turno.Fecha_Hora);
-                const finOcupado = inicioOcupado + turno.Duracion_Minutos;
+                if (inicioOcupado === null) return false;
+                const finOcupado = inicioOcupado + (Number(turno.Duracion_Minutos) || 30);
                 
-                return minutoEvaluado >= inicioOcupado && minutoEvaluado < finOcupado;
+                return minutoEvaluado < finOcupado && finNuevoTurno > inicioOcupado;
             });
             return !estaOcupado;
         });
@@ -2066,7 +2113,7 @@ async function cargarHorariosDisponibles() {
                 if (existeHora) {
                     selectHora.value = horaObjetivo;
                 } else if (horaPreseleccionadaGrilla) {
-                    mostrarNotificacion(`El horario de las ${horaPreseleccionadaGrilla} hs ya está ocupado para esta profesional. Elegí otro horario.`, "warning");
+                    mostrarNotificacion(`El horario de las ${horaPreseleccionadaGrilla} hs no está disponible o se superpone con otro turno de esta profesional. Elegí otro horario.`, "warning");
                     horaPreseleccionadaGrilla = '';
                 }
             }
@@ -3844,7 +3891,10 @@ async function guardarEmpleada() {
             mostrarNotificacion(mensajeExito, "success");
             
             cerrarModalEmpleada();
-            // cargarEmpleadas(); <-- Asegurate de que esta función exista en tu código
+            await cargarEmpleadas();
+            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+                await inicializarAgendaDiaria();
+            }
         } else {
             mostrarNotificacion("Hubo un error al guardar en el servidor.", "error");
         }
@@ -3945,7 +3995,10 @@ async function eliminarEmpleada(id) {
 
         if (respuesta.ok) {
             mostrarNotificacion("Profesional dada de baja con éxito.", "success");
-            cargarEmpleadas(); 
+            await cargarEmpleadas();
+            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+                await inicializarAgendaDiaria();
+            }
         } else {
             mostrarNotificacion("Hubo un error al intentar eliminar en la base de datos.", "error");
         }
@@ -4290,6 +4343,10 @@ async function guardarEspecialidades() {
         if (respuesta.ok) {
             mostrarNotificacion("Áreas actualizadas correctamente.", "success");
             cerrarModalEspecialidades();
+            await cargarEmpleadas();
+            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+                await inicializarAgendaDiaria();
+            }
         } else {
             mostrarNotificacion("Error al guardar la configuración.", "error");
         }
@@ -5768,6 +5825,7 @@ async function eliminarServicio(id) {
         if (respuesta.ok) {
             mostrarNotificacion("Servicio eliminado con éxito.", "success");
             cargarTablaConfigServicios();
+            if (typeof cargarServicios === 'function') cargarServicios();
         } else {
             mostrarNotificacion("No se pudo eliminar el servicio.", "error");
         }
@@ -6016,6 +6074,10 @@ async function eliminarArea(id) {
 // --- CONFIG: HORARIOS DE ATENCIÓN ---
 function limpiarHoraSQL(valor) {
     if (!valor) return '';
+    if (typeof valor === 'string' && !valor.includes('T') && valor.includes(':')) {
+        const partes = valor.split(':');
+        return `${String(partes[0]).padStart(2, '0')}:${String(partes[1]).padStart(2, '0')}`;
+    }
     const fecha = new Date(valor);
     if (!isNaN(fecha.getTime())) {
         const horas = String(fecha.getHours()).padStart(2, '0');
@@ -6125,7 +6187,12 @@ async function guardarHorarioEnLote(event) {
 
         if (respuesta.ok) {
             mostrarNotificacion("Horarios actualizados con éxito.", "success");
-            cargarTablaConfigHorarios(); 
+            cargarTablaConfigHorarios();
+            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+                await inicializarAgendaDiaria();
+            } else {
+                await actualizarAgendaActiva();
+            }
         } else {
             mostrarNotificacion("Error al actualizar la base de datos.", "error");
         }
