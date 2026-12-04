@@ -166,7 +166,7 @@ function aplicarPermisos(rol) {
         }
     });
 
-    // Pestañas dentro de Configuración según rol
+    // Pestañas y vistas dentro de Configuración según rol
     const tabsSoloAdminConfig = [
         'btnVistaConfigGastos',
         'btnVistaConfigServicios',
@@ -176,7 +176,13 @@ function aplicarPermisos(rol) {
     ];
     tabsSoloAdminConfig.forEach(idBtn => {
         const btn = document.getElementById(idBtn);
-        if (btn) btn.style.display = (rol === 'Empleada') ? 'none' : '';
+        if (btn) {
+            if (rol === 'Empleada') {
+                btn.style.setProperty('display', 'none', 'important');
+            } else {
+                btn.style.removeProperty('display');
+            }
+        }
     });
     if (rol === 'Empleada' && typeof cambiarVistaConfig === 'function') {
         cambiarVistaConfig('perfil');
@@ -193,7 +199,7 @@ function aplicarPermisos(rol) {
         botonesTabs.forEach(btn => {
             const textoBoton = btn.textContent.trim();
             if (textoBoton === 'Agenda Diaria') {
-                btn.style.display = 'none'; 
+                btn.style.setProperty('display', 'none', 'important'); 
             }
             if (textoBoton === 'Agenda Semanal') {
                 btn.classList.add('active');
@@ -507,6 +513,14 @@ function actualizarCabecera(ruta) {
 
 botonesMenu.forEach(boton => {
     boton.addEventListener('click', () => {
+        const opcionSeleccionada = boton.textContent.trim();
+        const rolActualMenu = localStorage.getItem('emme_rol');
+        if (rolActualMenu === 'Empleada' && ['Clientas', 'Empleados', 'Empleadas', 'Gastos', 'Ingresos'].includes(opcionSeleccionada)) {
+            const btnTurnos = Array.from(botonesMenu).find(b => b.textContent.trim() === 'Turnos');
+            if (btnTurnos && btnTurnos !== boton) btnTurnos.click();
+            return;
+        }
+
         botonesMenu.forEach(b => b.classList.remove('active'));
         boton.classList.add('active');
 
@@ -533,7 +547,6 @@ botonesMenu.forEach(boton => {
         if (btnNuevoIngreso) btnNuevoIngreso.style.display = 'none';
         if (buscadorEmpleadas) buscadorEmpleadas.style.display = 'none'; 
 
-        const opcionSeleccionada = boton.textContent.trim();
         localStorage.setItem('emme_seccion_activa', opcionSeleccionada);
 
         if (opcionSeleccionada === 'Turnos') {
@@ -5289,6 +5302,11 @@ async function cargarGraficoDashboard(desde, hasta, rol, idEmpleada) {
 // ==========================================================================
 
 function cambiarVistaConfig(vista) {
+    // Si el rol es Empleada, únicamente puede acceder a Mi Perfil
+    if (localStorage.getItem('emme_rol') === 'Empleada') {
+        vista = 'perfil';
+    }
+
     // 1. Agregamos las variables para la sección del bot y de Mi Perfil
     const vistaGastos = document.getElementById('vistaConfigGastos');
     const vistaServicios = document.getElementById('vistaConfigServicios');

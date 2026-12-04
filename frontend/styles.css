@@ -829,7 +829,19 @@ body.is-empleada #contenidoModalTurnos > div {
     }
 }
 
-body.is-empleada #btnNuevoTurno {
+body.is-empleada #btnNuevoTurno,
+body.is-empleada #btnVistaDiaria,
+body.is-empleada #btnVistaConfigGastos,
+body.is-empleada #btnVistaConfigServicios,
+body.is-empleada #btnVistaConfigHorarios,
+body.is-empleada #btnVistaConfigPagos,
+body.is-empleada #btnVistaConfigBot,
+body.is-empleada #vistaConfigGastos,
+body.is-empleada #vistaConfigServicios,
+body.is-empleada #vistaConfigHorarios,
+body.is-empleada #vistaConfigPagos,
+body.is-empleada #seccion-bot,
+body.is-empleada .footer-solo-admin {
     display: none !important;
 }
 
@@ -1250,6 +1262,14 @@ body.is-empleada #btnNuevoTurno {
         display: flex !important;
         align-items: center;
         justify-content: center;
+    }
+    body.is-empleada .config-tabs-container {
+        display: flex !important;
+    }
+    body.is-empleada .config-tabs-container #btnVistaConfigPerfil {
+        width: auto !important;
+        flex: 0 0 auto !important;
+        padding: 10px 20px !important;
     }
     #vistaConfigGastos > div,
     #vistaConfigServicios > div > div,
