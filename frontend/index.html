@@ -506,18 +506,20 @@
                                 <th style="padding: 12px 14px;">Clienta</th>
                                 <th style="padding: 12px 14px;">Servicio</th>
                                 <th style="padding: 12px 14px;">Medio de Pago</th>
-                                <th style="padding: 12px 14px; border-radius: 0 8px 0 0; text-align: right;">Monto Total</th>
+                                <th style="padding: 12px 14px; text-align: right;">Monto Total</th>
+                                <th style="padding: 12px 14px; border-radius: 0 8px 0 0; text-align: center; width: 90px;">Acciones</th>
                             </tr>
                         </thead>
                         <tbody id="tablaIngresosBody">
                             <tr>
-                                <td colspan="5" style="text-align: center; padding: 30px; color: #888;">Cargando ingresos...</td>
+                                <td colspan="6" style="text-align: center; padding: 30px; color: #888;">Cargando ingresos...</td>
                             </tr>
                         </tbody>
                         <tfoot style="background-color: #f8f9fa; border-top: 2px solid #ddd;">
                             <tr>
                                 <td colspan="4" style="padding: 15px 12px; text-align: right; font-weight: bold; font-size: 15px; color: #333;">Total en pantalla:</td>
                                 <td id="totalIngresosFiltrados" style="padding: 15px 12px; text-align: right; font-weight: bold; font-size: 16px; color: #28a745;">$0</td>
+                                <td></td>
                             </tr>
                         </tfoot>
                     </table>
@@ -1538,15 +1540,27 @@
                         </div>
                     </div>
 
-                    <!-- Bloque 2: Selección de Medio de Pago (Destacado) -->
+                    <!-- Bloque 2: Selección de Medio de Pago (Simple o Dividido) -->
                     <div style="background: #fdfaf2; padding: 15px 16px; border-radius: 8px; border: 1.5px solid #e6c883; box-shadow: 0 2px 8px rgba(212, 163, 71, 0.08); margin: 0;">
-                        <label for="selectMedioPago" style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 700; color: #2C2C2C; font-size: 14px;">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--mostaza)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
-                            Medio de Pago
-                        </label>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px;">
+                            <label for="selectMedioPago" id="lblTituloMediosPagoCobro" style="display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 700; color: #2C2C2C; font-size: 14px;">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--mostaza)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
+                                <span>Medio de Pago</span>
+                            </label>
+                            <button type="button" id="btnDividirPagoCobro" onclick="agregarFilaPagoCobro()" style="display: inline-flex; align-items: center; gap: 5px; background: #ffffff; color: #6b521e; border: 1px solid #d4a347; border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s;">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                                <span id="textoBtnDividirPagoCobro">Dividir pago</span>
+                            </button>
+                        </div>
+
+                        <!-- Modo simple (1 medio cubre el 100% del total) -->
                         <select id="selectMedioPago" style="width: 100%; padding: 10px 12px; border: 1px solid #d4a347; border-radius: 6px; font-size: 14px; font-weight: 600; color: #2C2C2C; background-color: #ffffff; cursor: pointer; outline: none; transition: border-color 0.2s, box-shadow 0.2s;">
                             <!-- Se llena dinámicamente desde app.js con cargarMediosDePago() -->
                         </select>
+
+                        <!-- Modo dividido (2 o más medios de pago) -->
+                        <div id="contenedorPagosDivididosCobro" style="display: none; flex-direction: column; gap: 8px;"></div>
+                        <div id="resumenBalancePagosCobro" style="display: none; margin-top: 10px;"></div>
                     </div>
 
                     <div style="text-align: right; background: #f8f9fa; padding: 15px; border-radius: 8px; border: 1px solid #eee;">
@@ -1913,6 +1927,66 @@
         </div>
     </div>
 
+    <!-- === MODAL: EDITAR MEDIO(S) DE PAGO DESDE GESTIÓN DE INGRESOS === -->
+    <div class="modal-overlay" id="modalEditarPagoIngreso">
+        <div class="modal-content" style="max-width: 520px; width: 92%;">
+            <div class="modal-header">
+                <h2>Editar Medio de Pago</h2>
+            </div>
+
+            <input type="hidden" id="idIngresoEditarPagoOculto">
+
+            <!-- Resumen fijo del movimiento -->
+            <div style="background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; font-size: 13.5px; color: #333; line-height: 1.65;">
+                <div style="display: flex; justify-content: space-between; gap: 10px;">
+                    <span style="color: #666;">Clienta / Origen:</span>
+                    <strong id="editPagoClientaTexto" style="text-align: right;">-</strong>
+                </div>
+                <div style="display: flex; justify-content: space-between; gap: 10px;">
+                    <span style="color: #666;">Concepto:</span>
+                    <strong id="editPagoConceptoTexto" style="text-align: right;">-</strong>
+                </div>
+                <div style="display: flex; justify-content: space-between; gap: 10px;">
+                    <span style="color: #666;">Fecha original:</span>
+                    <span id="editPagoFechaTexto" style="font-weight: 500;">-</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #dcdcdc;">
+                    <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: #2C2C2C;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6c757d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                        Monto Total Fijo:
+                    </span>
+                    <span id="editPagoMontoFijoTexto" style="font-size: 18px; font-weight: 700; color: #28a745;">$0</span>
+                </div>
+            </div>
+
+            <div id="avisoEdicionCobroTurno" style="display: none; align-items: flex-start; gap: 8px; background: #fdfaf2; border: 1px solid #e6c883; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; font-size: 12.5px; color: #6b521e; line-height: 1.45;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                <span>Podés cambiar el medio de pago, dividirlo en varios métodos o unificarlo. El monto total y la fecha del cobro se mantienen intactos.</span>
+            </div>
+
+            <div style="background: #ffffff; border: 1px solid #e6c883; border-radius: 8px; padding: 14px 16px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px;">
+                    <label style="display: flex; align-items: center; gap: 7px; margin: 0; font-weight: 700; color: #2C2C2C; font-size: 13.5px;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--mostaza)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
+                        <span>Distribución de Medios de Pago</span>
+                    </label>
+                    <button type="button" id="btnAgregarMedioEditarIngreso" onclick="agregarFilaEditarPagoIngreso()" style="display: none; align-items: center; gap: 5px; background: #fdfaf2; color: #6b521e; border: 1px solid #d4a347; border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                        <span>Agregar medio</span>
+                    </button>
+                </div>
+
+                <div id="contenedorFilasEditarPagoIngreso" style="display: flex; flex-direction: column; gap: 8px;"></div>
+                <div id="resumenBalanceEditarPagoIngreso" style="display: none; margin-top: 10px;"></div>
+            </div>
+
+            <div class="modal-footer" style="margin-top: 22px;">
+                <button class="btn-secondary" onclick="cerrarModalEditarPagoIngreso()">Cancelar</button>
+                <button class="btn-primary" id="btnGuardarEditarPagoIngreso" onclick="guardarEdicionPagoIngreso()">Guardar Cambios</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: EDITAR PLANTILLA DE BOT -->
     <div class="modal-overlay" id="modalEditarPlantillaBot">
         <div class="modal-content" style="max-width: 520px;">
@@ -1950,7 +2024,7 @@
     <div id="toastContainer" class="toast-container"></div>
     
     <!-- Script Principal de la SPA (Controlador Front-End) -->
-    <script src="app.js?v=20261204-2"></script>
+    <script src="app.js?v=20261208-1"></script>
 
 </body>
 </html>

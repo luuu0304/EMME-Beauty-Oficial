@@ -2359,12 +2359,16 @@ function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBa
     const inputDescuento = document.getElementById('descuentoCobroInput');
     const inputRecargo = document.getElementById('recargoCobroInput'); 
     const selectMedio = document.getElementById('selectMedioPago');
+    const btnDividirPago = document.getElementById('btnDividirPagoCobro');
     const checkboxes = document.querySelectorAll('.check-extra');
     
     const btnActualizarSena = document.querySelector('button[onclick="guardarSenaIndependiente()"]');
     const btnEditar = document.getElementById('btnEditarDatosTurno');
     const btnCancelarT = document.getElementById('btnCancelarTurno');
     const rolUsuario = localStorage.getItem('emme_rol');
+
+    estadoTurnoModalCobroActual = estado || 'Pendiente';
+    resetearPagosCobroModoSimple();
     
     if (estado === 'Pagado') {
         badgeEstado.style.background = '#d4edda';
@@ -2380,6 +2384,7 @@ function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBa
         inputDescuento.disabled = true;
         if (inputRecargo) inputRecargo.disabled = true;
         if (selectMedio) selectMedio.disabled = true;
+        if (btnDividirPago) btnDividirPago.style.display = 'none';
         if (inputComentario) inputComentario.disabled = true; 
         if (inputSena) inputSena.disabled = true;
         if (btnActualizarSena) btnActualizarSena.disabled = true;
@@ -2401,6 +2406,7 @@ function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBa
         inputDescuento.disabled = true;
         if (inputRecargo) inputRecargo.disabled = true;
         if (selectMedio) selectMedio.disabled = true;
+        if (btnDividirPago) btnDividirPago.style.display = 'none';
         if (inputComentario) inputComentario.disabled = true; 
         if (inputSena) inputSena.disabled = true;
         if (btnActualizarSena) btnActualizarSena.disabled = true;
@@ -2422,6 +2428,7 @@ function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBa
         inputDescuento.disabled = false;
         if (inputRecargo) inputRecargo.disabled = false;
         if (selectMedio) selectMedio.disabled = false;
+        if (btnDividirPago) btnDividirPago.style.display = 'inline-flex';
         if (inputComentario) inputComentario.disabled = false; 
         if (inputSena) inputSena.disabled = false;
         if (btnActualizarSena) btnActualizarSena.disabled = false;
@@ -2825,6 +2832,405 @@ async function cargarExtrasDisponibles() {
     }
 }
 
+let listaMediosPagoGlobal = [];
+let filasPagosCobro = [];
+let estadoTurnoModalCobroActual = 'Pendiente';
+
+function obtenerMediosPagoActivosUI() {
+    if (Array.isArray(listaMediosPagoGlobal) && listaMediosPagoGlobal.length > 0) {
+        return listaMediosPagoGlobal;
+    }
+    const sel = document.getElementById('selectMedioPago');
+    if (!sel) return [];
+    return Array.from(sel.options)
+        .filter(opt => opt.value !== '')
+        .map(opt => ({ Id_Medio_Pago: parseInt(opt.value, 10), Nombre: opt.textContent.trim() }));
+}
+
+function obtenerNombreMedioPagoPorId(idMedioPago, listaExtra = []) {
+    const idNum = parseInt(idMedioPago, 10);
+    const todos = [...obtenerMediosPagoActivosUI(), ...listaExtra];
+    const encontrado = todos.find(m => parseInt(m.Id_Medio_Pago, 10) === idNum);
+    return encontrado ? encontrado.Nombre : 'Medio de pago';
+}
+
+function calcularTotalFinalCobroActual() {
+    let sumaExtras = 0;
+    const checkboxes = document.querySelectorAll('.check-extra:checked');
+    checkboxes.forEach(chk => {
+        sumaExtras += parseFloat(chk.value) || 0;
+    });
+
+    const descuentoInput = document.getElementById('descuentoCobroInput')?.value;
+    const descuento = descuentoInput ? parseFloat(descuentoInput) : 0;
+
+    const recargoInput = document.getElementById('recargoCobroInput')?.value;
+    const recargo = recargoInput ? parseFloat(recargoInput) : 0;
+
+    const senaInput = document.getElementById('senaDetalleInput')?.value;
+    const senaAbonada = senaInput ? parseFloat(senaInput) : 0;
+
+    let totalFinal = precioBaseActual + sumaExtras + recargo - descuento - senaAbonada;
+    if (totalFinal < 0) totalFinal = 0;
+    return Math.round(totalFinal * 100) / 100;
+}
+
+function resetearPagosCobroModoSimple() {
+    filasPagosCobro = [];
+    const selectMedio = document.getElementById('selectMedioPago');
+    const contenedorDividido = document.getElementById('contenedorPagosDivididosCobro');
+    const resumenBalance = document.getElementById('resumenBalancePagosCobro');
+    const textoBtn = document.getElementById('textoBtnDividirPagoCobro');
+
+    if (selectMedio) selectMedio.style.display = 'block';
+    if (contenedorDividido) {
+        contenedorDividido.style.display = 'none';
+        contenedorDividido.innerHTML = '';
+    }
+    if (resumenBalance) {
+        resumenBalance.style.display = 'none';
+        resumenBalance.innerHTML = '';
+    }
+    if (textoBtn) textoBtn.textContent = 'Dividir pago';
+
+    actualizarEstadoBotonDividirCobro();
+}
+
+function actualizarEstadoBotonDividirCobro() {
+    const btnDividir = document.getElementById('btnDividirPagoCobro');
+    const textoBtn = document.getElementById('textoBtnDividirPagoCobro');
+    const btnCobrar = document.getElementById('btnConfirmarCobro');
+    if (!btnDividir) return;
+
+    if (estadoTurnoModalCobroActual === 'Pagado' || estadoTurnoModalCobroActual === 'Cancelado') {
+        btnDividir.style.display = 'none';
+        return;
+    }
+
+    btnDividir.style.display = 'inline-flex';
+    const medios = obtenerMediosPagoActivosUI();
+    const totalFinal = calcularTotalFinalCobroActual();
+    const enModoDividido = filasPagosCobro.length >= 2;
+
+    if (textoBtn) {
+        textoBtn.textContent = enModoDividido ? 'Agregar medio' : 'Dividir pago';
+    }
+
+    const sinMasMedios = enModoDividido ? (filasPagosCobro.length >= medios.length) : (medios.length < 2);
+    const deshabilitar = totalFinal <= 0 || sinMasMedios;
+
+    btnDividir.disabled = deshabilitar;
+    btnDividir.style.opacity = deshabilitar ? '0.5' : '1';
+    btnDividir.style.cursor = deshabilitar ? 'not-allowed' : 'pointer';
+    if (totalFinal <= 0) {
+        btnDividir.title = 'El monto a cobrar es $0 (no requiere dividir el pago)';
+    } else if (sinMasMedios) {
+        btnDividir.title = 'Ya estás utilizando todos los medios de pago activos configurados';
+    } else {
+        btnDividir.title = enModoDividido ? 'Sumar otro medio de pago a este cobro' : 'Dividir el monto en 2 o más medios de pago';
+    }
+
+    if (!enModoDividido && btnCobrar && estadoTurnoModalCobroActual !== 'Pagado' && estadoTurnoModalCobroActual !== 'Cancelado') {
+        btnCobrar.disabled = false;
+        btnCobrar.style.background = '#28a745';
+        btnCobrar.style.cursor = 'pointer';
+    }
+}
+
+function agregarFilaPagoCobro() {
+    if (estadoTurnoModalCobroActual === 'Pagado' || estadoTurnoModalCobroActual === 'Cancelado') return;
+
+    const medios = obtenerMediosPagoActivosUI();
+    const totalFinal = calcularTotalFinalCobroActual();
+
+    if (totalFinal <= 0) {
+        mostrarNotificacion("El monto a cobrar debe ser mayor a $0 para dividir el pago.", "warning");
+        return;
+    }
+
+    if (medios.length < 2) {
+        mostrarNotificacion("Necesitás tener al menos 2 medios de pago activos en Configuración para dividir un cobro.", "warning");
+        return;
+    }
+
+    if (filasPagosCobro.length < 2) {
+        const selectSimple = document.getElementById('selectMedioPago');
+        const idPrimero = parseInt(selectSimple?.value, 10) || medios[0].Id_Medio_Pago;
+        const segundoMedio = medios.find(m => parseInt(m.Id_Medio_Pago, 10) !== idPrimero) || medios[0];
+
+        filasPagosCobro = [
+            { idMedioPago: idPrimero, monto: '' },
+            { idMedioPago: segundoMedio.Id_Medio_Pago, monto: totalFinal }
+        ];
+        renderizarFilasPagosCobro();
+        const primerInput = document.getElementById('inputMontoPagoCobro_0');
+        if (primerInput) primerInput.focus();
+        return;
+    }
+
+    if (filasPagosCobro.length >= medios.length) {
+        mostrarNotificacion("Ya agregaste todos los medios de pago activos disponibles.", "warning");
+        return;
+    }
+
+    const usados = new Set(filasPagosCobro.map(f => parseInt(f.idMedioPago, 10)));
+    const medioLibre = medios.find(m => !usados.has(parseInt(m.Id_Medio_Pago, 10)));
+    if (!medioLibre) {
+        mostrarNotificacion("No quedan otros medios de pago disponibles sin repetir.", "warning");
+        return;
+    }
+
+    const sumaAsignada = filasPagosCobro.reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+    const restante = Math.max(0, Math.round((totalFinal - sumaAsignada) * 100) / 100);
+
+    filasPagosCobro.push({
+        idMedioPago: medioLibre.Id_Medio_Pago,
+        monto: restante > 0 ? restante : ''
+    });
+
+    renderizarFilasPagosCobro();
+    const nuevoIdx = filasPagosCobro.length - 1;
+    const nuevoInput = document.getElementById(`inputMontoPagoCobro_${nuevoIdx}`);
+    if (nuevoInput) nuevoInput.focus();
+}
+
+function renderizarFilasPagosCobro() {
+    const selectSimple = document.getElementById('selectMedioPago');
+    const contenedor = document.getElementById('contenedorPagosDivididosCobro');
+    if (!contenedor) return;
+
+    if (filasPagosCobro.length < 2) {
+        resetearPagosCobroModoSimple();
+        return;
+    }
+
+    if (selectSimple) selectSimple.style.display = 'none';
+    contenedor.style.display = 'flex';
+    contenedor.innerHTML = '';
+
+    const medios = obtenerMediosPagoActivosUI();
+
+    filasPagosCobro.forEach((fila, idx) => {
+        const usadosEnOtras = new Set(
+            filasPagosCobro
+                .filter((_, i) => i !== idx)
+                .map(f => parseInt(f.idMedioPago, 10))
+        );
+
+        let opcionesHtml = '';
+        medios.forEach(m => {
+            const idM = parseInt(m.Id_Medio_Pago, 10);
+            const seleccionado = idM === parseInt(fila.idMedioPago, 10) ? 'selected' : '';
+            const deshabilitado = usadosEnOtras.has(idM) ? 'disabled' : '';
+            opcionesHtml += `<option value="${idM}" ${seleccionado} ${deshabilitado}>${m.Nombre}</option>`;
+        });
+
+        const valorInput = (fila.monto === '' || fila.monto === null || fila.monto === undefined || isNaN(fila.monto))
+            ? ''
+            : fila.monto;
+
+        const rowDiv = document.createElement('div');
+        rowDiv.style.cssText = 'display: grid; grid-template-columns: 1.15fr 1fr auto; gap: 8px; align-items: center;';
+        rowDiv.innerHTML = `
+            <select onchange="cambiarMedioFilaPagoCobro(${idx}, this.value)" style="width: 100%; padding: 8px 10px; border: 1px solid #d4a347; border-radius: 6px; font-size: 13.5px; font-weight: 600; color: #2C2C2C; background: #fff; cursor: pointer; outline: none;">
+                ${opcionesHtml}
+            </select>
+            <div style="position: relative; display: flex; align-items: center;">
+                <span style="position: absolute; left: 10px; color: #777; font-weight: 600; font-size: 13px; pointer-events: none;">$</span>
+                <input type="number" id="inputMontoPagoCobro_${idx}" min="0" step="100" placeholder="0" value="${valorInput}" oninput="actualizarMontoFilaPagoCobro(${idx}, this.value)" style="width: 100%; padding: 8px 10px 8px 24px; text-align: right; border: 1px solid #d4a347; border-radius: 6px; font-size: 13.5px; font-weight: 600; color: #2C2C2C; background: #fff; outline: none;">
+            </div>
+            <button type="button" class="btn-icon" onclick="quitarFilaPagoCobro(${idx})" title="Quitar este medio de pago" style="padding: 7px 9px; color: #dc3545; border-color: #f5c6cb; background: #fff;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+        `;
+        contenedor.appendChild(rowDiv);
+    });
+
+    actualizarEstadoBotonDividirCobro();
+    actualizarResumenBalancePagosCobro();
+}
+
+function cambiarMedioFilaPagoCobro(idx, nuevoIdStr) {
+    const nuevoId = parseInt(nuevoIdStr, 10);
+    if (!filasPagosCobro[idx] || isNaN(nuevoId)) return;
+
+    const duplicado = filasPagosCobro.some((f, i) => i !== idx && parseInt(f.idMedioPago, 10) === nuevoId);
+    if (duplicado) {
+        mostrarNotificacion("Ese medio de pago ya está seleccionado en otra fila.", "warning");
+        renderizarFilasPagosCobro();
+        return;
+    }
+
+    filasPagosCobro[idx].idMedioPago = nuevoId;
+    renderizarFilasPagosCobro();
+}
+
+function actualizarMontoFilaPagoCobro(idx, valorStr) {
+    if (!filasPagosCobro[idx]) return;
+    filasPagosCobro[idx].monto = valorStr === '' ? '' : (parseFloat(valorStr) || 0);
+
+    const totalFinal = calcularTotalFinalCobroActual();
+    const ultimoIdx = filasPagosCobro.length - 1;
+
+    if (idx < ultimoIdx) {
+        const sumaPrevias = filasPagosCobro
+            .slice(0, ultimoIdx)
+            .reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+        const resto = Math.round((totalFinal - sumaPrevias) * 100) / 100;
+        const nuevoUltimoMonto = resto >= 0 ? resto : 0;
+        filasPagosCobro[ultimoIdx].monto = nuevoUltimoMonto;
+        const inputUltimo = document.getElementById(`inputMontoPagoCobro_${ultimoIdx}`);
+        if (inputUltimo) {
+            inputUltimo.value = nuevoUltimoMonto;
+        }
+    }
+
+    actualizarResumenBalancePagosCobro();
+}
+
+function quitarFilaPagoCobro(idx) {
+    if (idx < 0 || idx >= filasPagosCobro.length) return;
+    filasPagosCobro.splice(idx, 1);
+
+    if (filasPagosCobro.length <= 1) {
+        const selectSimple = document.getElementById('selectMedioPago');
+        if (selectSimple && filasPagosCobro[0]?.idMedioPago) {
+            selectSimple.value = String(filasPagosCobro[0].idMedioPago);
+        }
+        resetearPagosCobroModoSimple();
+        return;
+    }
+
+    renderizarFilasPagosCobro();
+}
+
+function completarRestoUltimoPagoCobro() {
+    if (filasPagosCobro.length < 2) return;
+    const totalFinal = calcularTotalFinalCobroActual();
+    const ultimoIdx = filasPagosCobro.length - 1;
+    const sumaPrevias = filasPagosCobro
+        .slice(0, ultimoIdx)
+        .reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+    const resto = Math.round((totalFinal - sumaPrevias) * 100) / 100;
+    if (resto <= 0) {
+        mostrarNotificacion("Las filas anteriores ya cubren o superan el total a cobrar.", "warning");
+        return;
+    }
+    filasPagosCobro[ultimoIdx].monto = resto;
+    renderizarFilasPagosCobro();
+}
+
+function validarEstadoPagosDivididos(filas, totalEsperado) {
+    const ids = new Set();
+    let tieneMontoInvalido = false;
+    let tieneDuplicado = false;
+    let suma = 0;
+
+    for (const f of filas) {
+        const idMP = parseInt(f.idMedioPago, 10);
+        const m = Math.round((parseFloat(f.monto) || 0) * 100) / 100;
+        if (!idMP || isNaN(idMP) || ids.has(idMP)) {
+            tieneDuplicado = true;
+        }
+        ids.add(idMP);
+        if (totalEsperado > 0 && m <= 0) {
+            tieneMontoInvalido = true;
+        }
+        suma += m;
+    }
+
+    suma = Math.round(suma * 100) / 100;
+    const diferencia = Math.round((totalEsperado - suma) * 100) / 100;
+    const cuadraSuma = Math.abs(diferencia) <= 0.01;
+    const esValido = cuadraSuma && !tieneMontoInvalido && !tieneDuplicado;
+
+    return { esValido, suma, diferencia, cuadraSuma, tieneMontoInvalido, tieneDuplicado };
+}
+
+function generarHtmlEstadoBalancePagos(estadoVal, totalEsperado, fnCompletarRestoNombre) {
+    if (estadoVal.tieneDuplicado) {
+        return `
+            <div style="display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-radius: 6px; background: #fff5f5; border: 1px solid #f5c6cb; color: #c62828; font-size: 12.5px; font-weight: 600;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                <span>No se puede repetir el mismo medio de pago.</span>
+            </div>
+        `;
+    }
+
+    if (estadoVal.cuadraSuma && !estadoVal.tieneMontoInvalido) {
+        return `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 7px; padding: 8px 10px; border-radius: 6px; background: #e8f5e9; border: 1px solid #c8e6c9; color: #2e7d32; font-size: 12.5px; font-weight: 600;">
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                    Total cubierto correctamente ($${totalEsperado.toLocaleString('es-AR')})
+                </span>
+            </div>
+        `;
+    }
+
+    if (estadoVal.diferencia > 0.01) {
+        const btnAccion = fnCompletarRestoNombre
+            ? `<button type="button" onclick="${fnCompletarRestoNombre}()" style="background: #fff; border: 1px solid #d4a347; color: #6b521e; padding: 3px 8px; border-radius: 4px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;">Completar resto</button>`
+            : '';
+        return `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 6px; background: #fff8e1; border: 1px solid #ffe082; color: #856404; font-size: 12.5px; font-weight: 600;">
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                    Faltan asignar $${estadoVal.diferencia.toLocaleString('es-AR')}
+                </span>
+                ${btnAccion}
+            </div>
+        `;
+    }
+
+    if (estadoVal.diferencia < -0.01) {
+        const exceso = Math.abs(estadoVal.diferencia);
+        const btnAccion = fnCompletarRestoNombre
+            ? `<button type="button" onclick="${fnCompletarRestoNombre}()" style="background: #fff; border: 1px solid #f5c6cb; color: #c62828; padding: 3px 8px; border-radius: 4px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;">Ajustar último</button>`
+            : '';
+        return `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 6px; background: #fff5f5; border: 1px solid #f5c6cb; color: #c62828; font-size: 12.5px; font-weight: 600;">
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                    Supera el total por $${exceso.toLocaleString('es-AR')}
+                </span>
+                ${btnAccion}
+            </div>
+        `;
+    }
+
+    return `
+        <div style="display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-radius: 6px; background: #fff8e1; border: 1px solid #ffe082; color: #856404; font-size: 12.5px; font-weight: 600;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <span>Cada medio de pago seleccionado debe tener un monto mayor a $0.</span>
+        </div>
+    `;
+}
+
+function actualizarResumenBalancePagosCobro() {
+    const resumenDiv = document.getElementById('resumenBalancePagosCobro');
+    const btnCobrar = document.getElementById('btnConfirmarCobro');
+    if (!resumenDiv) return;
+
+    if (filasPagosCobro.length < 2) {
+        resumenDiv.style.display = 'none';
+        resumenDiv.innerHTML = '';
+        return;
+    }
+
+    const totalFinal = calcularTotalFinalCobroActual();
+    const estadoVal = validarEstadoPagosDivididos(filasPagosCobro, totalFinal);
+
+    resumenDiv.style.display = 'block';
+    resumenDiv.innerHTML = generarHtmlEstadoBalancePagos(estadoVal, totalFinal, 'completarRestoUltimoPagoCobro');
+
+    if (btnCobrar && estadoTurnoModalCobroActual !== 'Pagado' && estadoTurnoModalCobroActual !== 'Cancelado') {
+        btnCobrar.disabled = !estadoVal.esValido;
+        btnCobrar.style.background = estadoVal.esValido ? '#28a745' : '#95c9a3';
+        btnCobrar.style.cursor = estadoVal.esValido ? 'pointer' : 'not-allowed';
+    }
+}
+
 function recalcularTotalCobro() {
     let sumaExtras = 0;
     
@@ -2845,10 +3251,29 @@ function recalcularTotalCobro() {
     let totalFinal = precioBaseActual + sumaExtras + recargo - descuento - senaAbonada;
     
     if (totalFinal < 0) totalFinal = 0;
+    totalFinal = Math.round(totalFinal * 100) / 100;
 
     document.getElementById('totalFinalCobro').textContent = `$${totalFinal.toLocaleString('es-AR')}`;
 
     actualizarEstilosYExplicacionDescuento(sumaExtras, descuento);
+
+    if (filasPagosCobro.length >= 2) {
+        if (totalFinal <= 0) {
+            resetearPagosCobroModoSimple();
+        } else {
+            const ultimoIdx = filasPagosCobro.length - 1;
+            const sumaPrevias = filasPagosCobro
+                .slice(0, ultimoIdx)
+                .reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+            const resto = Math.round((totalFinal - sumaPrevias) * 100) / 100;
+            if (resto >= 0) {
+                filasPagosCobro[ultimoIdx].monto = resto;
+            }
+            renderizarFilasPagosCobro();
+        }
+    } else {
+        actualizarEstadoBotonDividirCobro();
+    }
 }
 
 const inputDescuento = document.getElementById('descuentoCobroInput');
@@ -2899,6 +3324,41 @@ async function confirmarCobroTurno() {
 
     let totalFinal = precioBaseActual + sumaExtras + recargo - descuento - senaAbonada;
     if (totalFinal < 0) totalFinal = 0;
+    totalFinal = Math.round(totalFinal * 100) / 100;
+
+    let pagosParaEnviar = [];
+    if (filasPagosCobro.length >= 2) {
+        const val = validarEstadoPagosDivididos(filasPagosCobro, totalFinal);
+        if (val.tieneDuplicado) {
+            mostrarNotificacion("No se puede seleccionar dos veces el mismo medio de pago.", "error");
+            return;
+        }
+        if (val.tieneMontoInvalido) {
+            mostrarNotificacion("Cada medio de pago utilizado debe tener un monto mayor a $0.", "error");
+            return;
+        }
+        if (!val.cuadraSuma) {
+            mostrarNotificacion("La suma de los medios de pago debe coincidir exactamente con el total a cobrar.", "error");
+            return;
+        }
+        pagosParaEnviar = filasPagosCobro.map(f => ({
+            idMedioPago: parseInt(f.idMedioPago, 10),
+            monto: Math.round((parseFloat(f.monto) || 0) * 100) / 100
+        }));
+    } else {
+        const idUnico = parseInt(medioPago, 10);
+        if (!idUnico || isNaN(idUnico)) {
+            mostrarNotificacion("Seleccioná un medio de pago válido.", "error");
+            return;
+        }
+        pagosParaEnviar = [{ idMedioPago: idUnico, monto: totalFinal }];
+    }
+
+    const resumenPagosTexto = pagosParaEnviar.length === 1
+        ? obtenerNombreMedioPagoPorId(pagosParaEnviar[0].idMedioPago)
+        : pagosParaEnviar
+            .map(p => `${obtenerNombreMedioPagoPorId(p.idMedioPago)} ($${p.monto.toLocaleString('es-AR')})`)
+            .join(' + ');
 
     const decisionFidelidad = obtenerDecisionFidelidadCobro();
     let resumenFidelidadTexto = 'No suma sello en este cobro';
@@ -2930,6 +3390,7 @@ async function confirmarCobroTurno() {
             <div><strong>Servicio:</strong> ${servicioActualCobro}</div>
             <div><strong>Empleada:</strong> ${empleadaActualCobro}</div>
             <div><strong>Fidelidad:</strong> <span style="color: #856404; font-weight: 600;">${resumenFidelidadTexto}</span></div>
+            <div><strong>Medio de pago:</strong> ${resumenPagosTexto}</div>
             ${detalleDescuentoHtml}
             <div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed #dcdcdc; font-size: 15px;">
                 <strong>Monto a cobrar:</strong> <span style="color: #28a745; font-weight: 700;">$${totalFinal.toLocaleString('es-AR')}</span>
@@ -2947,7 +3408,8 @@ async function confirmarCobroTurno() {
     const datosCobro = {
         idTurno: parseInt(idTurno),
         montoTotal: totalFinal,
-        idMedioPago: parseInt(medioPago),
+        idMedioPago: pagosParaEnviar[0].idMedioPago,
+        pagos: pagosParaEnviar,
         descuento: descuento,
         tipoDescuento: (descuento > 0) ? tipoDescuentoCobroActual : 'Ninguno',
         descuentoAfectaComision: (descuento > 0 && tipoDescuentoCobroActual === 'Promocion'),
@@ -4914,7 +5376,8 @@ async function cargarIngresos() {
         tbody.innerHTML = ''; 
 
         if (ingresos.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px;">Aún no hay cobros registrados.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 20px;">Aún no hay cobros registrados.</td></tr>`;
+            filtrarIngresos();
             return;
         }
 
@@ -4925,17 +5388,23 @@ async function cargarIngresos() {
 
             const clientaMostrar = ingreso.Nombre_Clienta ? ingreso.Nombre_Clienta : '<span style="color:#aaa;">- Mostrador -</span>';
             const servicioMostrar = ingreso.Concepto ? ingreso.Concepto : (ingreso.Nombre_Servicio || '-');
+            const medioMostrar = ingreso.Medio_Pago || 'Sin especificar';
 
             const filaHTML = `
-                <tr style="border-bottom: 1px solid #eee;" data-fecha="${fechaCorta}">
+                <tr style="border-bottom: 1px solid #eee;" data-fecha="${fechaCorta}" data-monto="${ingreso.Monto_Total}">
                     <td style="padding: 11px 14px;">${fechaFormateada}</td>
                     <td style="padding: 11px 14px; font-weight: 500;">${clientaMostrar}</td>
                     <td style="padding: 11px 14px; color: #555;">${servicioMostrar}</td>
                     <td style="padding: 11px 14px;">
-                        <span style="background: #eef2f5; padding: 4px 8px; border-radius: 4px; font-size: 12px;">${ingreso.Medio_Pago}</span>
+                        <span style="background: #eef2f5; padding: 4px 8px; border-radius: 4px; font-size: 12px;">${medioMostrar}</span>
                     </td>
                     <td style="padding: 11px 14px; text-align: right; font-weight: bold; color: #28a745;">
                         $${ingreso.Monto_Total.toLocaleString('es-AR')}
+                    </td>
+                    <td style="padding: 11px 14px; text-align: center;">
+                        <button class="btn-icon" style="color: #17a2b8; border-color: #b8daff;" onclick="abrirModalEditarPagoIngreso(${ingreso.Id_Ingreso})" title="Editar medio de pago">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                        </button>
                     </td>
                 </tr>
             `;
@@ -4946,7 +5415,7 @@ async function cargarIngresos() {
 
     } catch (error) {
         console.error("Error al cargar los ingresos:", error);
-        document.getElementById('tablaIngresosBody').innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px; color: red;">Error al cargar los datos.</td></tr>`;
+        document.getElementById('tablaIngresosBody').innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 20px; color: red;">Error al cargar los datos.</td></tr>`;
     }
 }
 
@@ -5015,17 +5484,22 @@ function filtrarIngresos() {
         if (cumpleTexto && cumpleFecha) {
             fila.style.display = '';
             
-            const textoMonto = fila.cells[4].textContent;
-            const numeroLimpio = parseFloat(textoMonto.replace('$', '').replace(/\./g, '').replace(',', '.'));
-            
-            if (!isNaN(numeroLimpio)) {
-                sumaTotal += numeroLimpio;
+            const montoAttr = parseFloat(fila.getAttribute('data-monto'));
+            if (!isNaN(montoAttr)) {
+                sumaTotal += montoAttr;
+            } else {
+                const textoMonto = fila.cells[4].textContent;
+                const numeroLimpio = parseFloat(textoMonto.replace('$', '').replace(/\./g, '').replace(',', '.'));
+                if (!isNaN(numeroLimpio)) {
+                    sumaTotal += numeroLimpio;
+                }
             }
         } else {
             fila.style.display = 'none';
         }
     });
 
+    sumaTotal = Math.round(sumaTotal * 100) / 100;
     const celdaTotal = document.getElementById('totalIngresosFiltrados');
     if (celdaTotal) {
         celdaTotal.textContent = '$' + sumaTotal.toLocaleString('es-AR');
@@ -5036,6 +5510,7 @@ async function cargarMediosDePago() {
     try {
         const respuesta = await fetch('/api/medios-pago');
         const medios = await respuesta.json();
+        listaMediosPagoGlobal = Array.isArray(medios) ? medios : [];
         
         const selectCobroTurno = document.getElementById('selectMedioPago');
         const selectNuevoIngreso = document.getElementById('pagoIngresoManual');
@@ -5046,7 +5521,6 @@ async function cargarMediosDePago() {
             opcionesHTML = '<option value="">No hay medios cargados</option>';
         } else {
             medios.forEach(medio => {
-                // ACÁ ESTÁ EL CAMBIO: value="${medio.Id_Medio_Pago}"
                 opcionesHTML += `<option value="${medio.Id_Medio_Pago}">${medio.Nombre}</option>`;
             });
         }
@@ -5054,9 +5528,429 @@ async function cargarMediosDePago() {
         if (selectCobroTurno) selectCobroTurno.innerHTML = opcionesHTML;
         if (selectNuevoIngreso) selectNuevoIngreso.innerHTML = opcionesHTML;
         if (selectGasto) selectGasto.innerHTML = opcionesHTML;
+
+        if (typeof actualizarEstadoBotonDividirCobro === 'function') {
+            actualizarEstadoBotonDividirCobro();
+        }
         
     } catch (error) {
         console.error("Error al cargar los medios de pago:", error);
+    }
+}
+
+// --- EDICIÓN DE MEDIO(S) DE PAGO DESDE GESTIÓN DE INGRESOS ---
+let estadoEdicionPagoIngreso = {
+    idIngreso: null,
+    tipo: 'individual',
+    permiteDividir: false,
+    montoTotalFijo: 0,
+    filas: [],
+    mediosDisponibles: []
+};
+
+const modalEditarPagoIngreso = document.getElementById('modalEditarPagoIngreso');
+if (modalEditarPagoIngreso) {
+    modalEditarPagoIngreso.addEventListener('click', (e) => {
+        if (e.target === modalEditarPagoIngreso) {
+            cerrarModalEditarPagoIngreso();
+        }
+    });
+}
+
+function cerrarModalEditarPagoIngreso() {
+    if (modalEditarPagoIngreso) {
+        modalEditarPagoIngreso.classList.remove('active');
+    }
+}
+
+async function abrirModalEditarPagoIngreso(idIngreso) {
+    if (localStorage.getItem('emme_rol') === 'Empleada') {
+        mostrarNotificacion("No tienes permisos para editar medios de pago.", "error");
+        return;
+    }
+
+    if (!Array.isArray(listaMediosPagoGlobal) || listaMediosPagoGlobal.length === 0) {
+        await cargarMediosDePago();
+    }
+
+    try {
+        const token = localStorage.getItem('emme_token');
+        const headers = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        const res = await fetch(`/api/ingresos/${idIngreso}/detalle-edicion`, { headers });
+        if (!res.ok) {
+            let msg = "No se pudo consultar el detalle del ingreso.";
+            try {
+                const errData = await res.json();
+                if (errData?.error) msg = errData.error;
+            } catch (e) {}
+            mostrarNotificacion(msg, "error");
+            return;
+        }
+
+        const data = await res.json();
+        const mediosBase = obtenerMediosPagoActivosUI().map(m => ({
+            Id_Medio_Pago: parseInt(m.Id_Medio_Pago, 10),
+            Nombre: m.Nombre
+        }));
+
+        // Si el ingreso histórico tenía un medio hoy desactivado, lo incluimos para no perder la referencia actual
+        (data.pagos || []).forEach(p => {
+            const idMP = parseInt(p.idMedioPago, 10);
+            if (idMP && !mediosBase.some(m => m.Id_Medio_Pago === idMP)) {
+                mediosBase.push({
+                    Id_Medio_Pago: idMP,
+                    Nombre: p.medioPago ? `${p.medioPago} (Inactivo)` : `Medio #${idMP}`
+                });
+            }
+        });
+
+        const fechaStr = String(data.fechaOriginal || '').split('T')[0];
+        let fechaFormateada = '-';
+        if (fechaStr && fechaStr.includes('-')) {
+            const [yyyy, mm, dd] = fechaStr.split('-');
+            fechaFormateada = `${dd}/${mm}/${yyyy}`;
+        }
+
+        const montoFijo = Math.round((parseFloat(data.montoTotalFijo) || 0) * 100) / 100;
+        const pagosIniciales = (Array.isArray(data.pagos) && data.pagos.length > 0)
+            ? data.pagos.map(p => ({
+                idMedioPago: parseInt(p.idMedioPago, 10) || (mediosBase[0]?.Id_Medio_Pago || 0),
+                monto: Math.round((parseFloat(p.monto) || 0) * 100) / 100
+            }))
+            : [{ idMedioPago: mediosBase[0]?.Id_Medio_Pago || 0, monto: montoFijo }];
+
+        estadoEdicionPagoIngreso = {
+            idIngreso: data.idIngreso,
+            tipo: data.tipo || 'individual',
+            permiteDividir: Boolean(data.permiteDividir) && montoFijo > 0,
+            montoTotalFijo: montoFijo,
+            filas: pagosIniciales,
+            mediosDisponibles: mediosBase
+        };
+
+        document.getElementById('idIngresoEditarPagoOculto').value = data.idIngreso;
+        document.getElementById('editPagoClientaTexto').textContent = data.clienta || 'Mostrador';
+        document.getElementById('editPagoConceptoTexto').textContent = data.conceptoBase || '-';
+        document.getElementById('editPagoFechaTexto').textContent = fechaFormateada;
+        document.getElementById('editPagoMontoFijoTexto').textContent = `$${montoFijo.toLocaleString('es-AR')}`;
+
+        const avisoTurno = document.getElementById('avisoEdicionCobroTurno');
+        if (avisoTurno) {
+            avisoTurno.style.display = (data.tipo === 'turno') ? 'flex' : 'none';
+        }
+
+        renderizarFilasEditarPagoIngreso();
+
+        if (modalEditarPagoIngreso) {
+            modalEditarPagoIngreso.classList.add('active');
+        }
+    } catch (error) {
+        console.error("Error abriendo edición de pago:", error);
+        mostrarNotificacion("Error de conexión al cargar el ingreso.", "error");
+    }
+}
+
+function renderizarFilasEditarPagoIngreso() {
+    const contenedor = document.getElementById('contenedorFilasEditarPagoIngreso');
+    const btnAgregar = document.getElementById('btnAgregarMedioEditarIngreso');
+    if (!contenedor) return;
+
+    const { filas, mediosDisponibles, permiteDividir, montoTotalFijo } = estadoEdicionPagoIngreso;
+    contenedor.innerHTML = '';
+
+    if (btnAgregar) {
+        if (!permiteDividir || mediosDisponibles.length < 2) {
+            btnAgregar.style.display = 'none';
+        } else {
+            btnAgregar.style.display = 'inline-flex';
+            const spanTexto = btnAgregar.querySelector('span');
+            if (spanTexto) {
+                spanTexto.textContent = filas.length >= 2 ? 'Agregar medio' : 'Dividir pago';
+            }
+            const sinMas = filas.length >= mediosDisponibles.length;
+            btnAgregar.disabled = sinMas;
+            btnAgregar.style.opacity = sinMas ? '0.5' : '1';
+            btnAgregar.style.cursor = sinMas ? 'not-allowed' : 'pointer';
+            btnAgregar.title = sinMas
+                ? 'Ya agregaste todos los medios de pago disponibles'
+                : 'Agregar otro medio de pago para repartir el total';
+        }
+    }
+
+    if (filas.length === 1) {
+        filas[0].monto = montoTotalFijo;
+        let opcionesHtml = '';
+        mediosDisponibles.forEach(m => {
+            const sel = m.Id_Medio_Pago === parseInt(filas[0].idMedioPago, 10) ? 'selected' : '';
+            opcionesHtml += `<option value="${m.Id_Medio_Pago}" ${sel}>${m.Nombre}</option>`;
+        });
+
+        const rowDiv = document.createElement('div');
+        rowDiv.style.cssText = 'display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center;';
+        rowDiv.innerHTML = `
+            <select onchange="cambiarMedioFilaEditarPagoIngreso(0, this.value)" style="width: 100%; padding: 9px 12px; border: 1px solid #d4a347; border-radius: 6px; font-size: 14px; font-weight: 600; color: #2C2C2C; background: #fff; cursor: pointer; outline: none;">
+                ${opcionesHtml}
+            </select>
+            <div style="padding: 9px 14px; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 6px; font-size: 14px; font-weight: 700; color: #28a745; white-space: nowrap;">
+                $${montoTotalFijo.toLocaleString('es-AR')}
+            </div>
+        `;
+        contenedor.appendChild(rowDiv);
+    } else {
+        filas.forEach((fila, idx) => {
+            const usadosEnOtras = new Set(
+                filas
+                    .filter((_, i) => i !== idx)
+                    .map(f => parseInt(f.idMedioPago, 10))
+            );
+
+            let opcionesHtml = '';
+            mediosDisponibles.forEach(m => {
+                const seleccionado = m.Id_Medio_Pago === parseInt(fila.idMedioPago, 10) ? 'selected' : '';
+                const deshabilitado = usadosEnOtras.has(m.Id_Medio_Pago) ? 'disabled' : '';
+                opcionesHtml += `<option value="${m.Id_Medio_Pago}" ${seleccionado} ${deshabilitado}>${m.Nombre}</option>`;
+            });
+
+            const valorInput = (fila.monto === '' || fila.monto === null || fila.monto === undefined || isNaN(fila.monto))
+                ? ''
+                : fila.monto;
+
+            const rowDiv = document.createElement('div');
+            rowDiv.style.cssText = 'display: grid; grid-template-columns: 1.15fr 1fr auto; gap: 8px; align-items: center;';
+            rowDiv.innerHTML = `
+                <select onchange="cambiarMedioFilaEditarPagoIngreso(${idx}, this.value)" style="width: 100%; padding: 8px 10px; border: 1px solid #d4a347; border-radius: 6px; font-size: 13.5px; font-weight: 600; color: #2C2C2C; background: #fff; cursor: pointer; outline: none;">
+                    ${opcionesHtml}
+                </select>
+                <div style="position: relative; display: flex; align-items: center;">
+                    <span style="position: absolute; left: 10px; color: #777; font-weight: 600; font-size: 13px; pointer-events: none;">$</span>
+                    <input type="number" id="inputMontoEditarIngreso_${idx}" min="0" step="100" placeholder="0" value="${valorInput}" oninput="actualizarMontoFilaEditarPagoIngreso(${idx}, this.value)" style="width: 100%; padding: 8px 10px 8px 24px; text-align: right; border: 1px solid #d4a347; border-radius: 6px; font-size: 13.5px; font-weight: 600; color: #2C2C2C; background: #fff; outline: none;">
+                </div>
+                <button type="button" class="btn-icon" onclick="quitarFilaEditarPagoIngreso(${idx})" title="Quitar este medio de pago" style="padding: 7px 9px; color: #dc3545; border-color: #f5c6cb; background: #fff;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            `;
+            contenedor.appendChild(rowDiv);
+        });
+    }
+
+    actualizarResumenBalanceEditarPagoIngreso();
+}
+
+function agregarFilaEditarPagoIngreso() {
+    const { permiteDividir, mediosDisponibles, filas, montoTotalFijo } = estadoEdicionPagoIngreso;
+    if (!permiteDividir) return;
+
+    if (filas.length >= mediosDisponibles.length) {
+        mostrarNotificacion("Ya agregaste todos los medios de pago disponibles.", "warning");
+        return;
+    }
+
+    const usados = new Set(filas.map(f => parseInt(f.idMedioPago, 10)));
+    const medioLibre = mediosDisponibles.find(m => !usados.has(m.Id_Medio_Pago));
+    if (!medioLibre) {
+        mostrarNotificacion("No quedan otros medios de pago disponibles sin repetir.", "warning");
+        return;
+    }
+
+    if (filas.length === 1) {
+        estadoEdicionPagoIngreso.filas = [
+            { idMedioPago: filas[0].idMedioPago, monto: '' },
+            { idMedioPago: medioLibre.Id_Medio_Pago, monto: montoTotalFijo }
+        ];
+        renderizarFilasEditarPagoIngreso();
+        const primerInput = document.getElementById('inputMontoEditarIngreso_0');
+        if (primerInput) primerInput.focus();
+        return;
+    }
+
+    const sumaActual = filas.reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+    const restante = Math.max(0, Math.round((montoTotalFijo - sumaActual) * 100) / 100);
+
+    filas.push({
+        idMedioPago: medioLibre.Id_Medio_Pago,
+        monto: restante > 0 ? restante : ''
+    });
+
+    renderizarFilasEditarPagoIngreso();
+    const nuevoInput = document.getElementById(`inputMontoEditarIngreso_${filas.length - 1}`);
+    if (nuevoInput) nuevoInput.focus();
+}
+
+function cambiarMedioFilaEditarPagoIngreso(idx, nuevoIdStr) {
+    const nuevoId = parseInt(nuevoIdStr, 10);
+    const { filas } = estadoEdicionPagoIngreso;
+    if (!filas[idx] || isNaN(nuevoId)) return;
+
+    const duplicado = filas.some((f, i) => i !== idx && parseInt(f.idMedioPago, 10) === nuevoId);
+    if (duplicado) {
+        mostrarNotificacion("Ese medio de pago ya está seleccionado en otra fila.", "warning");
+        renderizarFilasEditarPagoIngreso();
+        return;
+    }
+
+    filas[idx].idMedioPago = nuevoId;
+    renderizarFilasEditarPagoIngreso();
+}
+
+function actualizarMontoFilaEditarPagoIngreso(idx, valorStr) {
+    const { filas, montoTotalFijo } = estadoEdicionPagoIngreso;
+    if (!filas[idx]) return;
+
+    filas[idx].monto = valorStr === '' ? '' : (parseFloat(valorStr) || 0);
+    const ultimoIdx = filas.length - 1;
+
+    if (idx < ultimoIdx) {
+        const sumaPrevias = filas
+            .slice(0, ultimoIdx)
+            .reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+        const resto = Math.round((montoTotalFijo - sumaPrevias) * 100) / 100;
+        const nuevoUltimoMonto = resto >= 0 ? resto : 0;
+        filas[ultimoIdx].monto = nuevoUltimoMonto;
+        const inputUltimo = document.getElementById(`inputMontoEditarIngreso_${ultimoIdx}`);
+        if (inputUltimo) {
+            inputUltimo.value = nuevoUltimoMonto;
+        }
+    }
+
+    actualizarResumenBalanceEditarPagoIngreso();
+}
+
+function quitarFilaEditarPagoIngreso(idx) {
+    const { filas, montoTotalFijo } = estadoEdicionPagoIngreso;
+    if (filas.length <= 1 || idx < 0 || idx >= filas.length) return;
+
+    filas.splice(idx, 1);
+    if (filas.length === 1) {
+        filas[0].monto = montoTotalFijo;
+    }
+    renderizarFilasEditarPagoIngreso();
+}
+
+function completarRestoUltimoPagoEditarIngreso() {
+    const { filas, montoTotalFijo } = estadoEdicionPagoIngreso;
+    if (filas.length < 2) return;
+
+    const ultimoIdx = filas.length - 1;
+    const sumaPrevias = filas
+        .slice(0, ultimoIdx)
+        .reduce((acc, f) => acc + (parseFloat(f.monto) || 0), 0);
+    const resto = Math.round((montoTotalFijo - sumaPrevias) * 100) / 100;
+
+    if (resto <= 0) {
+        mostrarNotificacion("Las filas anteriores ya cubren o superan el monto fijo.", "warning");
+        return;
+    }
+    filas[ultimoIdx].monto = resto;
+    renderizarFilasEditarPagoIngreso();
+}
+
+function actualizarResumenBalanceEditarPagoIngreso() {
+    const resumenDiv = document.getElementById('resumenBalanceEditarPagoIngreso');
+    const btnGuardar = document.getElementById('btnGuardarEditarPagoIngreso');
+    if (!resumenDiv) return;
+
+    const { filas, montoTotalFijo } = estadoEdicionPagoIngreso;
+
+    if (filas.length <= 1) {
+        resumenDiv.style.display = 'none';
+        resumenDiv.innerHTML = '';
+        if (btnGuardar) {
+            const idValido = parseInt(filas[0]?.idMedioPago, 10) > 0;
+            btnGuardar.disabled = !idValido;
+            btnGuardar.style.opacity = idValido ? '1' : '0.6';
+            btnGuardar.style.cursor = idValido ? 'pointer' : 'not-allowed';
+        }
+        return;
+    }
+
+    const estadoVal = validarEstadoPagosDivididos(filas, montoTotalFijo);
+    resumenDiv.style.display = 'block';
+    resumenDiv.innerHTML = generarHtmlEstadoBalancePagos(estadoVal, montoTotalFijo, 'completarRestoUltimoPagoEditarIngreso');
+
+    if (btnGuardar) {
+        btnGuardar.disabled = !estadoVal.esValido;
+        btnGuardar.style.opacity = estadoVal.esValido ? '1' : '0.6';
+        btnGuardar.style.cursor = estadoVal.esValido ? 'pointer' : 'not-allowed';
+    }
+}
+
+async function guardarEdicionPagoIngreso() {
+    if (localStorage.getItem('emme_rol') === 'Empleada') {
+        mostrarNotificacion("No tienes permisos para editar medios de pago.", "error");
+        return;
+    }
+
+    const { idIngreso, filas, montoTotalFijo } = estadoEdicionPagoIngreso;
+    if (!idIngreso) return;
+
+    let pagosEnviar = [];
+    if (filas.length === 1) {
+        const idMP = parseInt(filas[0].idMedioPago, 10);
+        if (!idMP || isNaN(idMP)) {
+            mostrarNotificacion("Seleccioná un medio de pago válido.", "error");
+            return;
+        }
+        pagosEnviar = [{ idMedioPago: idMP, monto: montoTotalFijo }];
+    } else {
+        const val = validarEstadoPagosDivididos(filas, montoTotalFijo);
+        if (val.tieneDuplicado) {
+            mostrarNotificacion("No se puede seleccionar dos veces el mismo medio de pago.", "error");
+            return;
+        }
+        if (val.tieneMontoInvalido) {
+            mostrarNotificacion("Cada medio de pago seleccionado debe tener un monto mayor a $0.", "error");
+            return;
+        }
+        if (!val.cuadraSuma) {
+            mostrarNotificacion("La suma de los pagos debe coincidir exactamente con el monto total fijo.", "error");
+            return;
+        }
+        pagosEnviar = filas.map(f => ({
+            idMedioPago: parseInt(f.idMedioPago, 10),
+            monto: Math.round((parseFloat(f.monto) || 0) * 100) / 100
+        }));
+    }
+
+    const btnGuardar = document.getElementById('btnGuardarEditarPagoIngreso');
+    const textoOriginal = btnGuardar ? btnGuardar.textContent : 'Guardar Cambios';
+    if (btnGuardar) {
+        btnGuardar.disabled = true;
+        btnGuardar.textContent = 'Guardando...';
+    }
+
+    try {
+        const token = localStorage.getItem('emme_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        const res = await fetch(`/api/ingresos/${idIngreso}/medios-pago`, {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({ pagos: pagosEnviar })
+        });
+
+        if (res.ok) {
+            mostrarNotificacion("Medio de pago actualizado correctamente.", "success");
+            cerrarModalEditarPagoIngreso();
+            await cargarIngresos();
+        } else {
+            let msg = "No se pudo actualizar el medio de pago.";
+            try {
+                const errData = await res.json();
+                if (errData?.error) msg = errData.error;
+            } catch (e) {}
+            mostrarNotificacion(msg, "error");
+        }
+    } catch (error) {
+        console.error("Error guardando edición de pago:", error);
+        mostrarNotificacion("Error de conexión con el servidor.", "error");
+    } finally {
+        if (btnGuardar) {
+            btnGuardar.textContent = textoOriginal;
+            actualizarResumenBalanceEditarPagoIngreso();
+        }
     }
 }
 
@@ -5126,7 +6020,6 @@ async function guardarIngresoManual() {
         return;
     }
 
-    // 👉 NUEVO: Calculamos la fecha de hoy para mandársela a la Base de Datos
     const hoy = new Date();
     const yyyy = hoy.getFullYear();
     const mm = String(hoy.getMonth() + 1).padStart(2, '0');
@@ -5134,14 +6027,19 @@ async function guardarIngresoManual() {
     const fechaActual = `${yyyy}-${mm}-${dd}`;
 
     try {
+        const token = localStorage.getItem('emme_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
         const respuesta = await fetch('/api/ingresos/manual', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: headers,
             body: JSON.stringify({
                 Concepto: concepto,
                 Monto_Total: parseFloat(monto),
+                Id_Medio_Pago: parseInt(medioPago, 10),
                 Medio_Pago: medioPago,
-                Fecha: fechaActual // 👉 Le sumamos la fecha al paquete
+                Fecha: fechaActual
             })
         });
 

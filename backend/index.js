@@ -599,6 +599,77 @@ async function asegurarColumnasDescuentoTurno(pool) {
     }
 }
 
+let columnaEsSenaVerificada = false;
+async function asegurarColumnaEsSenaIngreso(pool) {
+    if (columnaEsSenaVerificada) return;
+    try {
+        const chk = await pool.request().query(`SELECT COL_LENGTH('Ingreso', 'Es_Sena') AS colLen`);
+        if (chk.recordset[0].colLen === null) {
+            await pool.request().query(`ALTER TABLE Ingreso ADD Es_Sena BIT NOT NULL DEFAULT 0`);
+            await pool.request().query(`UPDATE Ingreso SET Es_Sena = 1 WHERE Concepto LIKE 'Seña abonada%'`);
+        }
+        columnaEsSenaVerificada = true;
+    } catch (e) {
+        console.warn("Aviso al verificar columna Es_Sena en Ingreso:", e.message);
+    }
+}
+
+function normalizarYValidarPagos(pagosRaw, idMedioPagoFallback, montoTotalEsperado) {
+    const totalEsperado = Math.round((parseFloat(montoTotalEsperado) || 0) * 100) / 100;
+    if (totalEsperado < 0) {
+        return { error: "El monto total no puede ser negativo." };
+    }
+
+    let listaRaw = [];
+    if (Array.isArray(pagosRaw) && pagosRaw.length > 0) {
+        listaRaw = pagosRaw;
+    } else if (idMedioPagoFallback !== undefined && idMedioPagoFallback !== null && idMedioPagoFallback !== '') {
+        listaRaw = [{ idMedioPago: idMedioPagoFallback, monto: totalEsperado }];
+    } else {
+        return { error: "Debés seleccionar al menos un medio de pago." };
+    }
+
+    if (totalEsperado === 0) {
+        if (listaRaw.length !== 1) {
+            return { error: "Cuando el monto total es $0, debe registrarse con un único medio de pago." };
+        }
+        const idMP = parseInt(listaRaw[0].idMedioPago, 10);
+        if (!idMP || isNaN(idMP) || idMP <= 0) {
+            return { error: "Seleccioná un medio de pago válido." };
+        }
+        return { pagos: [{ idMedioPago: idMP, monto: 0 }] };
+    }
+
+    const usados = new Set();
+    const pagosLimpios = [];
+
+    for (const item of listaRaw) {
+        const idMP = parseInt(item.idMedioPago, 10);
+        const monto = Math.round((parseFloat(item.monto) || 0) * 100) / 100;
+
+        if (!idMP || isNaN(idMP) || idMP <= 0) {
+            return { error: "Seleccioná un medio de pago válido en todas las filas." };
+        }
+        if (monto <= 0) {
+            return { error: "Cada medio de pago utilizado debe tener un monto mayor a $0." };
+        }
+        if (usados.has(idMP)) {
+            return { error: "No se puede seleccionar dos veces el mismo medio de pago." };
+        }
+        usados.add(idMP);
+        pagosLimpios.push({ idMedioPago: idMP, monto });
+    }
+
+    const suma = Math.round(pagosLimpios.reduce((acc, p) => acc + p.monto, 0) * 100) / 100;
+    if (Math.abs(suma - totalEsperado) > 0.01) {
+        return {
+            error: `La suma de los pagos ($${suma.toLocaleString('es-AR')}) debe coincidir exactamente con el monto total ($${totalEsperado.toLocaleString('es-AR')}).`
+        };
+    }
+
+    return { pagos: pagosLimpios };
+}
+
 function calcularMetadatosFidelidad(sellosActivos = []) {
     const hoy = new Date();
     const anioActual = hoy.getFullYear();
@@ -1600,6 +1671,8 @@ app.post('/api/turnos', async (req, res) => {
 
         if (chequeo.recordset.length > 0) return res.status(400).send("La profesional ya tiene un turno que se superpone en ese horario.");
 
+        await asegurarColumnaEsSenaIngreso(pool);
+
         await pool.request()
             .input('Id_Clienta', sql.Int, Id_Clienta)
             .input('Id_Empleada', sql.Int, Id_Empleada)
@@ -1618,8 +1691,8 @@ app.post('/api/turnos', async (req, res) => {
                     -- Buscamos dinámicamente el ID de 'Transferencia' en la nueva tabla
                     DECLARE @IdTransferencia INT = (SELECT TOP 1 Id_Medio_Pago FROM Medio_Pago WHERE Nombre = 'Transferencia');
                     
-                    INSERT INTO Ingreso (Id_Turno, Concepto, Monto_Total, Fecha, Id_Medio_Pago) 
-                    VALUES (@NuevoIdTurno, 'Seña abonada - ' + @NombreC, @Sena_Monto, GETDATE(), @IdTransferencia);
+                    INSERT INTO Ingreso (Id_Turno, Concepto, Monto_Total, Fecha, Id_Medio_Pago, Es_Sena) 
+                    VALUES (@NuevoIdTurno, 'Seña abonada - ' + @NombreC, @Sena_Monto, GETDATE(), @IdTransferencia, 1);
                 END
             `);
         res.status(201).json({ message: "¡Turno creado exitosamente!" });
@@ -1743,6 +1816,7 @@ app.put('/api/turnos/:id/sena', verificarNoEmpleada, async (req, res) => {
             
         // 3. Registramos el ingreso SOLO si la clienta agregó plata (diferencia positiva)
         if (diferencia > 0) {
+            await asegurarColumnaEsSenaIngreso(pool);
             await pool.request()
                 .input('Id_Turno', sql.Int, id)
                 .input('Concepto', sql.VarChar, `Seña abonada (Agregado) - ${Nombre_Clienta || ''}`)
@@ -1750,8 +1824,8 @@ app.put('/api/turnos/:id/sena', verificarNoEmpleada, async (req, res) => {
                 .query(`
                     DECLARE @IdTransferencia INT = (SELECT TOP 1 Id_Medio_Pago FROM Medio_Pago WHERE Nombre = 'Transferencia');
                     
-                    INSERT INTO Ingreso (Id_Turno, Concepto, Monto_Total, Fecha, Id_Medio_Pago) 
-                    VALUES (@Id_Turno, @Concepto, @Monto, GETDATE(), @IdTransferencia)
+                    INSERT INTO Ingreso (Id_Turno, Concepto, Monto_Total, Fecha, Id_Medio_Pago, Es_Sena) 
+                    VALUES (@Id_Turno, @Concepto, @Monto, GETDATE(), @IdTransferencia, 1)
                 `);
         }
         
@@ -1949,12 +2023,16 @@ app.delete('/api/gastos/:id', async (req, res) => {
 app.get('/api/ingresos', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
+        await asegurarColumnaEsSenaIngreso(pool);
         let result = await pool.request().query(`
             SELECT 
                 i.Id_Ingreso, 
+                i.Id_Turno,
+                i.Id_Medio_Pago,
+                ISNULL(i.Es_Sena, 0) AS Es_Sena,
                 i.Fecha, 
                 i.Monto_Total, 
-                mp.Nombre AS Medio_Pago, /* <-- Traemos el nombre desde la nueva tabla */
+                mp.Nombre AS Medio_Pago,
                 i.Concepto, 
                 c.Nombre + ' ' + c.Apellido AS Nombre_Clienta, 
                 s.Nombre AS Nombre_Servicio
@@ -1962,8 +2040,8 @@ app.get('/api/ingresos', async (req, res) => {
             LEFT JOIN Turno t ON i.Id_Turno = t.Id_Turno 
             LEFT JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta 
             LEFT JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
-            LEFT JOIN Medio_Pago mp ON i.Id_Medio_Pago = mp.Id_Medio_Pago /* <-- Nueva conexión */
-            ORDER BY i.Fecha DESC, i.Id_Ingreso DESC
+            LEFT JOIN Medio_Pago mp ON i.Id_Medio_Pago = mp.Id_Medio_Pago
+            ORDER BY i.Fecha DESC, ISNULL(i.Id_Turno, i.Id_Ingreso) DESC, i.Id_Ingreso ASC
         `);
         res.json(result.recordset);
     } catch (err) { 
@@ -1972,15 +2050,23 @@ app.get('/api/ingresos', async (req, res) => {
     }
 });
 
-app.post('/api/ingresos/manual', async (req, res) => {
+app.post('/api/ingresos/manual', verificarNoEmpleada, async (req, res) => {
     try {
-        const { Concepto, Monto_Total, Id_Medio_Pago } = req.body; // Recibimos el ID numérico
+        const { Concepto, Monto_Total, Id_Medio_Pago, Medio_Pago } = req.body;
+        const idMedioFinal = parseInt(Id_Medio_Pago || Medio_Pago, 10);
+        if (!Concepto || !String(Concepto).trim()) {
+            return res.status(400).json({ error: "El concepto es obligatorio." });
+        }
+        if (!idMedioFinal || isNaN(idMedioFinal)) {
+            return res.status(400).json({ error: "Seleccioná un medio de pago válido." });
+        }
         let pool = await sql.connect(dbConfig);
+        await asegurarColumnaEsSenaIngreso(pool);
         await pool.request()
-            .input('Concepto', sql.VarChar, Concepto)
+            .input('Concepto', sql.VarChar, String(Concepto).trim())
             .input('Monto_Total', sql.Decimal(10,2), Monto_Total)
-            .input('Id_Medio_Pago', sql.Int, Id_Medio_Pago)
-            .query(`INSERT INTO Ingreso (Fecha, Monto_Total, Id_Medio_Pago, Concepto) VALUES (GETDATE(), @Monto_Total, @Id_Medio_Pago, @Concepto)`);
+            .input('Id_Medio_Pago', sql.Int, idMedioFinal)
+            .query(`INSERT INTO Ingreso (Fecha, Monto_Total, Id_Medio_Pago, Concepto, Es_Sena) VALUES (GETDATE(), @Monto_Total, @Id_Medio_Pago, @Concepto, 0)`);
         
         res.status(201).json({ message: "Ingreso manual registrado" });
     } catch (err) { 
@@ -1989,18 +2075,274 @@ app.post('/api/ingresos/manual', async (req, res) => {
     }
 });
 
+// Obtener el desglose de medios de pago de un ingreso para su edición (monto fijo)
+app.get('/api/ingresos/:id/detalle-edicion', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idIngreso = parseInt(req.params.id, 10);
+        if (isNaN(idIngreso)) {
+            return res.status(400).json({ error: "ID de ingreso inválido." });
+        }
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarColumnaEsSenaIngreso(pool);
+
+        const baseRes = await pool.request()
+            .input('Id_Ingreso', sql.Int, idIngreso)
+            .query(`
+                SELECT 
+                    i.Id_Ingreso,
+                    i.Id_Turno,
+                    i.Id_Medio_Pago,
+                    ISNULL(i.Es_Sena, 0) AS Es_Sena,
+                    i.Fecha,
+                    i.Monto_Total,
+                    i.Concepto,
+                    mp.Nombre AS Medio_Pago,
+                    c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
+                    s.Nombre AS Nombre_Servicio
+                FROM Ingreso i
+                LEFT JOIN Turno t ON i.Id_Turno = t.Id_Turno
+                LEFT JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
+                LEFT JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+                LEFT JOIN Medio_Pago mp ON i.Id_Medio_Pago = mp.Id_Medio_Pago
+                WHERE i.Id_Ingreso = @Id_Ingreso
+            `);
+
+        if (baseRes.recordset.length === 0) {
+            return res.status(404).json({ error: "Movimiento de ingreso no encontrado." });
+        }
+
+        const base = baseRes.recordset[0];
+        const esCobroTurno = Boolean(base.Id_Turno) && !Boolean(base.Es_Sena);
+
+        if (esCobroTurno) {
+            const pagosRes = await pool.request()
+                .input('Id_Turno', sql.Int, base.Id_Turno)
+                .query(`
+                    SELECT 
+                        i.Id_Ingreso,
+                        i.Id_Medio_Pago,
+                        mp.Nombre AS Medio_Pago,
+                        i.Monto_Total,
+                        i.Concepto,
+                        i.Fecha
+                    FROM Ingreso i
+                    LEFT JOIN Medio_Pago mp ON i.Id_Medio_Pago = mp.Id_Medio_Pago
+                    WHERE i.Id_Turno = @Id_Turno AND ISNULL(i.Es_Sena, 0) = 0
+                    ORDER BY i.Id_Ingreso ASC
+                `);
+
+            const filas = pagosRes.recordset;
+            const montoTotalFijo = Math.round(filas.reduce((acc, f) => acc + (parseFloat(f.Monto_Total) || 0), 0) * 100) / 100;
+            const conceptoLimpio = base.Nombre_Servicio
+                ? `Turno: ${base.Nombre_Servicio}`
+                : String(base.Concepto || 'Turno').replace(/\s*\(Pago\s+\d+\/\d+\)\s*$/i, '').trim();
+
+            return res.json({
+                tipo: 'turno',
+                permiteDividir: montoTotalFijo > 0,
+                idIngreso: base.Id_Ingreso,
+                idTurno: base.Id_Turno,
+                clienta: base.Nombre_Clienta || 'Mostrador',
+                conceptoBase: conceptoLimpio,
+                fechaOriginal: filas[0]?.Fecha || base.Fecha,
+                montoTotalFijo,
+                pagos: filas.map(f => ({
+                    idIngreso: f.Id_Ingreso,
+                    idMedioPago: f.Id_Medio_Pago,
+                    medioPago: f.Medio_Pago || '',
+                    monto: Math.round((parseFloat(f.Monto_Total) || 0) * 100) / 100
+                }))
+            });
+        }
+
+        const montoIndividual = Math.round((parseFloat(base.Monto_Total) || 0) * 100) / 100;
+        return res.json({
+            tipo: 'individual',
+            esSena: Boolean(base.Es_Sena),
+            permiteDividir: false,
+            idIngreso: base.Id_Ingreso,
+            idTurno: base.Id_Turno || null,
+            clienta: base.Nombre_Clienta || 'Mostrador',
+            conceptoBase: base.Concepto || base.Nombre_Servicio || 'Ingreso',
+            fechaOriginal: base.Fecha,
+            montoTotalFijo: montoIndividual,
+            pagos: [
+                {
+                    idIngreso: base.Id_Ingreso,
+                    idMedioPago: base.Id_Medio_Pago,
+                    medioPago: base.Medio_Pago || '',
+                    monto: montoIndividual
+                }
+            ]
+        });
+    } catch (err) {
+        console.error("Error obteniendo detalle de ingreso para edición:", err);
+        res.status(500).json({ error: "Error interno al consultar el movimiento." });
+    }
+});
+
+// Actualizar medio(s) de pago de un ingreso manteniendo fijo el monto total y la fecha original
+app.put('/api/ingresos/:id/medios-pago', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idIngreso = parseInt(req.params.id, 10);
+        if (isNaN(idIngreso)) {
+            return res.status(400).json({ error: "ID de ingreso inválido." });
+        }
+
+        const { pagos } = req.body;
+        if (!Array.isArray(pagos) || pagos.length === 0) {
+            return res.status(400).json({ error: "Debés enviar al menos un medio de pago." });
+        }
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarColumnaEsSenaIngreso(pool);
+
+        const baseRes = await pool.request()
+            .input('Id_Ingreso', sql.Int, idIngreso)
+            .query(`SELECT Id_Ingreso, Id_Turno, Monto_Total, Fecha, Concepto, ISNULL(Es_Sena, 0) AS Es_Sena FROM Ingreso WHERE Id_Ingreso = @Id_Ingreso`);
+
+        if (baseRes.recordset.length === 0) {
+            return res.status(404).json({ error: "Movimiento de ingreso no encontrado." });
+        }
+
+        const base = baseRes.recordset[0];
+        const esCobroTurno = Boolean(base.Id_Turno) && !Boolean(base.Es_Sena);
+
+        // Verificamos que todos los medios de pago enviados existan en la base
+        const mediosDbRes = await pool.request().query(`SELECT Id_Medio_Pago FROM Medio_Pago`);
+        const idsMediosExistentes = new Set(mediosDbRes.recordset.map(m => m.Id_Medio_Pago));
+        for (const p of pagos) {
+            const idMP = parseInt(p.idMedioPago, 10);
+            if (!idsMediosExistentes.has(idMP)) {
+                return res.status(400).json({ error: "Uno de los medios de pago seleccionados no existe." });
+            }
+        }
+
+        if (!esCobroTurno) {
+            if (pagos.length !== 1) {
+                return res.status(400).json({ error: "Este movimiento admite únicamente un medio de pago." });
+            }
+            const montoFijo = Math.round((parseFloat(base.Monto_Total) || 0) * 100) / 100;
+            const validacion = normalizarYValidarPagos(pagos, null, montoFijo);
+            if (validacion.error) {
+                return res.status(400).json({ error: validacion.error });
+            }
+
+            await pool.request()
+                .input('Id_Ingreso', sql.Int, idIngreso)
+                .input('Id_Medio_Pago', sql.Int, validacion.pagos[0].idMedioPago)
+                .query(`UPDATE Ingreso SET Id_Medio_Pago = @Id_Medio_Pago WHERE Id_Ingreso = @Id_Ingreso`);
+
+            return res.json({ message: "Medio de pago actualizado correctamente." });
+        }
+
+        const transaction = new sql.Transaction(pool);
+        await transaction.begin();
+        try {
+            const filasRes = await new sql.Request(transaction)
+                .input('Id_Turno', sql.Int, base.Id_Turno)
+                .query(`
+                    SELECT 
+                        i.Id_Ingreso,
+                        i.Monto_Total,
+                        i.Fecha,
+                        i.Concepto,
+                        ISNULL(i.Descuento, 0) AS Descuento,
+                        s.Nombre AS Nombre_Servicio
+                    FROM Ingreso i
+                    LEFT JOIN Turno t ON i.Id_Turno = t.Id_Turno
+                    LEFT JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+                    WHERE i.Id_Turno = @Id_Turno AND ISNULL(i.Es_Sena, 0) = 0
+                    ORDER BY i.Id_Ingreso ASC
+                `);
+
+            const filasActuales = filasRes.recordset;
+            if (filasActuales.length === 0) {
+                await transaction.rollback();
+                return res.status(404).json({ error: "No se encontraron pagos asociados a este turno." });
+            }
+
+            const montoTotalFijo = Math.round(filasActuales.reduce((acc, f) => acc + (parseFloat(f.Monto_Total) || 0), 0) * 100) / 100;
+            const validacion = normalizarYValidarPagos(pagos, null, montoTotalFijo);
+            if (validacion.error) {
+                await transaction.rollback();
+                return res.status(400).json({ error: validacion.error });
+            }
+
+            const fechaOriginal = filasActuales[0].Fecha;
+            const descuentoOriginal = Math.round(filasActuales.reduce((acc, f) => acc + (parseFloat(f.Descuento) || 0), 0) * 100) / 100;
+            const conceptoBase = filasActuales[0].Nombre_Servicio
+                ? `Turno: ${filasActuales[0].Nombre_Servicio}`
+                : String(filasActuales[0].Concepto || 'Turno').replace(/\s*\(Pago\s+\d+\/\d+\)\s*$/i, '').trim();
+
+            await new sql.Request(transaction)
+                .input('Id_Turno', sql.Int, base.Id_Turno)
+                .query(`DELETE FROM Ingreso WHERE Id_Turno = @Id_Turno AND ISNULL(Es_Sena, 0) = 0`);
+
+            const pagosFinales = validacion.pagos;
+            const totalPartes = pagosFinales.length;
+
+            for (let idx = 0; idx < totalPartes; idx++) {
+                const pago = pagosFinales[idx];
+                const conceptoFila = totalPartes > 1
+                    ? `${conceptoBase} (Pago ${idx + 1}/${totalPartes})`
+                    : conceptoBase;
+                const descuentoFila = idx === 0 ? descuentoOriginal : 0;
+
+                await new sql.Request(transaction)
+                    .input('Id_Turno', sql.Int, base.Id_Turno)
+                    .input('Fecha', sql.DateTime, fechaOriginal)
+                    .input('Concepto', sql.VarChar(200), conceptoFila)
+                    .input('Monto_Total', sql.Decimal(12, 2), pago.monto)
+                    .input('Id_Medio_Pago', sql.Int, pago.idMedioPago)
+                    .input('Descuento', sql.Decimal(12, 2), descuentoFila)
+                    .query(`
+                        INSERT INTO Ingreso (Id_Turno, Fecha, Concepto, Monto_Total, Id_Medio_Pago, Descuento, Es_Sena)
+                        VALUES (@Id_Turno, @Fecha, @Concepto, @Monto_Total, @Id_Medio_Pago, @Descuento, 0)
+                    `);
+            }
+
+            await transaction.commit();
+            return res.json({ message: "Medios de pago actualizados correctamente." });
+        } catch (txErr) {
+            await transaction.rollback();
+            throw txErr;
+        }
+    } catch (err) {
+        console.error("Error actualizando medios de pago del ingreso:", err);
+        res.status(500).json({ error: "Error interno al actualizar los medios de pago." });
+    }
+});
+
 app.post('/api/cobrar-turno', verificarNoEmpleada, async (req, res) => {
     try {
         const { 
-            idTurno, montoTotal, idMedioPago, descuento, 
+            idTurno, montoTotal, idMedioPago, pagos, descuento, 
             tipoDescuento, descuentoAfectaComision,
             extras, color, comentarioAdmin, sumarSello, reiniciarRachaPrevia 
         } = req.body;
         const colorFinal = color !== undefined ? color : req.body.Color;
         const comentarioFinal = comentarioAdmin !== undefined ? comentarioAdmin : req.body.Comentario_Admin;
+
+        const validacionPagos = normalizarYValidarPagos(pagos, idMedioPago, montoTotal);
+        if (validacionPagos.error) {
+            return res.status(400).json({ error: validacionPagos.error });
+        }
+        const pagosValidados = validacionPagos.pagos;
+
         let pool = await sql.connect(dbConfig);
         await asegurarTablaSelloFidelidad(pool);
         await asegurarColumnasDescuentoTurno(pool);
+        await asegurarColumnaEsSenaIngreso(pool);
+
+        const mediosDbRes = await pool.request().query(`SELECT Id_Medio_Pago FROM Medio_Pago WHERE Activo = 1`);
+        const idsMediosActivos = new Set(mediosDbRes.recordset.map(m => m.Id_Medio_Pago));
+        for (const p of pagosValidados) {
+            if (!idsMediosActivos.has(p.idMedioPago)) {
+                return res.status(400).json({ error: "Uno de los medios de pago seleccionados no es válido o está inactivo." });
+            }
+        }
         
         const chequeo = await pool.request().input('Id_Turno', sql.Int, idTurno).query(`
                 SELECT t.Estado, t.Id_Clienta, s.Nombre AS NombreServicio
@@ -2008,12 +2350,12 @@ app.post('/api/cobrar-turno', verificarNoEmpleada, async (req, res) => {
                 JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
                 WHERE t.Id_Turno = @Id_Turno
             `);
-        if (chequeo.recordset.length === 0) return res.status(404).send("Turno no encontrado");
-        if (chequeo.recordset[0].Estado === 'Pagado') return res.status(400).send("¡Ojo! Este turno ya fue cobrado.");
+        if (chequeo.recordset.length === 0) return res.status(404).json({ error: "Turno no encontrado." });
+        if (chequeo.recordset[0].Estado === 'Pagado') return res.status(400).json({ error: "Este turno ya fue cobrado." });
 
         const idClientaTurno = chequeo.recordset[0].Id_Clienta;
         const nombreDelServicio = chequeo.recordset[0].NombreServicio;
-        const conceptoDinamico = `Turno: ${nombreDelServicio}`;
+        const conceptoBase = `Turno: ${nombreDelServicio}`;
 
         const descuentoNum = parseFloat(descuento) || 0;
         const tipoDescuentoFinal = (descuentoNum > 0) ? (tipoDescuento || 'Ninguno') : 'Ninguno';
@@ -2022,14 +2364,29 @@ app.post('/api/cobrar-turno', verificarNoEmpleada, async (req, res) => {
         const transaction = new sql.Transaction(pool);
         await transaction.begin();
         try {
-            const requestIngreso = new sql.Request(transaction);
-            await requestIngreso
-                .input('Id_Turno', sql.Int, idTurno)
-                .input('Concepto', sql.VarChar, conceptoDinamico)
-                .input('Monto_Total', sql.Decimal(12, 2), montoTotal)
-                .input('Id_Medio_Pago', sql.Int, idMedioPago) // Usamos la columna nueva
-                .input('Descuento', sql.Decimal(12, 2), descuentoNum)
-                .query(`INSERT INTO Ingreso (Id_Turno, Fecha, Concepto, Monto_Total, Id_Medio_Pago, Descuento) VALUES (@Id_Turno, GETDATE(), @Concepto, @Monto_Total, @Id_Medio_Pago, @Descuento)`);
+            const ahoraRes = await new sql.Request(transaction).query(`SELECT GETDATE() AS Ahora`);
+            const fechaCobroUnica = ahoraRes.recordset[0].Ahora;
+            const totalPartes = pagosValidados.length;
+
+            for (let idx = 0; idx < totalPartes; idx++) {
+                const pago = pagosValidados[idx];
+                const conceptoFila = totalPartes > 1
+                    ? `${conceptoBase} (Pago ${idx + 1}/${totalPartes})`
+                    : conceptoBase;
+                const descuentoFila = idx === 0 ? descuentoNum : 0;
+
+                await new sql.Request(transaction)
+                    .input('Id_Turno', sql.Int, idTurno)
+                    .input('Fecha', sql.DateTime, fechaCobroUnica)
+                    .input('Concepto', sql.VarChar(200), conceptoFila)
+                    .input('Monto_Total', sql.Decimal(12, 2), pago.monto)
+                    .input('Id_Medio_Pago', sql.Int, pago.idMedioPago)
+                    .input('Descuento', sql.Decimal(12, 2), descuentoFila)
+                    .query(`
+                        INSERT INTO Ingreso (Id_Turno, Fecha, Concepto, Monto_Total, Id_Medio_Pago, Descuento, Es_Sena)
+                        VALUES (@Id_Turno, @Fecha, @Concepto, @Monto_Total, @Id_Medio_Pago, @Descuento, 0)
+                    `);
+            }
             
             if (extras && extras.length > 0) {
                 for (let idEx of extras) {
