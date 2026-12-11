@@ -1313,7 +1313,8 @@ function enfocarHoraActual() {
             const colHora = fila.querySelector('.hora-col');
             if (colHora && colHora.textContent.trim() === horaStr) {
                 contenedorSemanal.scrollTo({ top: fila.offsetTop - 50, behavior: 'smooth' });
-                fila.style.backgroundColor = '#fffaf0'; 
+                fila.style.backgroundColor = '#fffaf0';
+                fila.classList.add('fila-hora-actual');
                 break;
             }
         }
@@ -1829,6 +1830,9 @@ async function inicializarAgendaSemanal() {
     let lunesDeEstaSemana = new Date(fechaBase);
     lunesDeEstaSemana.setDate(fechaBase.getDate() + diferenciaAlLunes);
 
+    const hoyObj = new Date();
+    const fechaHoy = `${hoyObj.getFullYear()}-${String(hoyObj.getMonth() + 1).padStart(2, '0')}-${String(hoyObj.getDate()).padStart(2, '0')}`;
+
     let htmlHeader = `<div class="hora-col" style="padding: 15px; border-right: 1px solid #eee;">Hora</div>`;
     const nombresDias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
     const fechasDiasSemana = {};
@@ -1839,12 +1843,14 @@ async function inicializarAgendaSemanal() {
         
         let diaNum = diaIterado.getDate().toString().padStart(2, '0');
         let mesNum = (diaIterado.getMonth() + 1).toString().padStart(2, '0');
-        fechasDiasSemana[i + 1] = `${diaIterado.getFullYear()}-${mesNum}-${diaNum}`;
+        const fechaDiaStr = `${diaIterado.getFullYear()}-${mesNum}-${diaNum}`;
+        fechasDiasSemana[i + 1] = fechaDiaStr;
+        const claseHeaderHoy = fechaDiaStr === fechaHoy ? 'dia-actual-header' : '';
         
         htmlHeader += `
-            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 15px; border-right: 1px solid #eee;">
+            <div class="${claseHeaderHoy}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 15px; border-right: 1px solid #eee;">
                 <span>${nombresDias[i]}</span>
-                <span style="font-size: 12px; font-weight: normal; color: #666; margin-top: 4px;">${diaNum}/${mesNum}</span>
+                <span class="fecha-sub-header" style="font-size: 12px; font-weight: normal; color: #666; margin-top: 4px;">${diaNum}/${mesNum}</span>
             </div>
         `;
     }
@@ -1878,7 +1884,7 @@ async function inicializarAgendaSemanal() {
                 let hora = Math.floor(min / 60);
                 let minutos = min % 60;
                 let stringHora = `${hora.toString().padStart(2, '0')}:${minutos === 0 ? '00' : '30'}`;
-                agendaBody.appendChild(crearFilaSemanal(stringHora, fechasDiasSemana));
+                agendaBody.appendChild(crearFilaSemanal(stringHora, fechasDiasSemana, fechaHoy));
             }
         };
 
@@ -1911,7 +1917,7 @@ async function inicializarAgendaSemanal() {
     }
 }
 
-function crearFilaSemanal(hora, fechasDiasSemana = {}) {
+function crearFilaSemanal(hora, fechasDiasSemana = {}, fechaHoy = '') {
     let fila = document.createElement('div');
     const esHoraEnPunto = hora.endsWith(':00');
     fila.className = esHoraEnPunto ? 'hora-en-punto' : '';
@@ -1927,7 +1933,8 @@ function crearFilaSemanal(hora, fechasDiasSemana = {}) {
 
     for (let dia = 1; dia <= 6; dia++) {
         const fechaDia = fechasDiasSemana[dia] || '';
-        htmlFila += `<div id="celda-sem-${dia}-${hora}" class="celda-semanal agenda-celda" data-dia="${dia}" data-fecha="${fechaDia}" data-hora="${hora}" title="Click para agendar turno (${hora} hs)" style="padding: 15px; border-right: 1px solid #eee; min-height: 60px; display: flex; justify-content: center; align-items: center; position: relative;"></div>`;
+        const claseDiaActual = (fechaHoy && fechaDia === fechaHoy) ? ' dia-actual' : '';
+        htmlFila += `<div id="celda-sem-${dia}-${hora}" class="celda-semanal agenda-celda${claseDiaActual}" data-dia="${dia}" data-fecha="${fechaDia}" data-hora="${hora}" title="Click para agendar turno (${hora} hs)" style="padding: 15px; border-right: 1px solid #eee; min-height: 60px; display: flex; justify-content: center; align-items: center; position: relative;"></div>`;
     }
     
     fila.innerHTML = htmlFila;

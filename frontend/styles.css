@@ -783,6 +783,30 @@ body.is-empleada #contenidoModalTurnos > div {
     cursor: default !important;
 }
 
+/* Destacado de la columna del día actual en la Agenda Semanal (mismo estilo #fffaf0 + acento mostaza de la fila horaria) */
+#agendaSemanalHeader .dia-actual-header {
+    background-color: #fffaf0;
+    box-shadow: inset 0 3px 0 var(--mostaza);
+    color: var(--texto-oscuro);
+}
+
+#agendaSemanalHeader .dia-actual-header .fecha-sub-header {
+    color: var(--mostaza) !important;
+    font-weight: 600 !important;
+}
+
+.celda-semanal.dia-actual {
+    background-color: #fffaf0;
+}
+
+.fila-hora-actual .celda-semanal.dia-actual {
+    background-color: #fdf3dc;
+}
+
+body:not(.is-empleada) .celda-semanal.dia-actual:not([data-ocupado="true"]):hover {
+    background-color: #faecd0;
+}
+
 /* ==========================================================================
    7. SISTEMA DE NOTIFICACIONES (Toasts)
    ========================================================================== */
