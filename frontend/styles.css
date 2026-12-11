@@ -1444,3 +1444,331 @@ body.is-empleada .footer-solo-admin {
         grid-template-columns: 1fr !important;
     }
 }
+
+/* ==========================================================================
+   9. SISTEMA DE ALERTAS Y NOTIFICACIONES (ADMIN)
+   ========================================================================== */
+.alertas-bell-wrapper {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.btn-campana-alertas {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    border: 1px solid #e5e5e5;
+    background: #ffffff;
+    color: var(--texto-oscuro);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+}
+
+.btn-campana-alertas:hover {
+    border-color: var(--mostaza);
+    color: var(--mostaza);
+    background: #fdfaf2;
+}
+
+.btn-campana-alertas.tiene-altas {
+    border-color: #f5c6cb;
+    background: #fff8f8;
+    color: #c62828;
+}
+
+.badge-campana-alertas {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    background: var(--mostaza);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.badge-campana-alertas.visible {
+    display: inline-flex;
+}
+
+.badge-campana-alertas.alta {
+    background: #dc3545;
+}
+
+.dropdown-alertas {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: 390px;
+    max-width: calc(100vw - 24px);
+    background: #ffffff;
+    border: 1px solid #e6e6e6;
+    border-radius: 14px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14);
+    z-index: 1200;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.dropdown-alertas.abierto {
+    display: flex;
+}
+
+.dropdown-alertas-header {
+    padding: 14px 16px;
+    border-bottom: 1px solid #f0f0f0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: #fdfbf7;
+}
+
+.dropdown-alertas-lista {
+    max-height: 390px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.dropdown-alertas-footer {
+    padding: 10px 14px;
+    border-top: 1px solid #f0f0f0;
+    background: #fafafa;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.alerta-card-item {
+    background: #ffffff;
+    border: 1px solid #ececec;
+    border-left: 4px solid var(--mostaza);
+    border-radius: 10px;
+    padding: 11px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.alerta-card-item:hover {
+    background: #fcfcfc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.alerta-card-item.prioridad-Alta {
+    border-left-color: #dc3545;
+    background: #fffafa;
+}
+
+.alerta-card-item.prioridad-Media {
+    border-left-color: #d4a347;
+    background: #fffdf7;
+}
+
+.alerta-card-item.prioridad-Baja {
+    border-left-color: #17a2b8;
+    background: #f8fcff;
+}
+
+.alerta-badge-prioridad {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    text-transform: uppercase;
+}
+
+.alerta-badge-prioridad.Alta {
+    background: #fde8e8;
+    color: #b91c1c;
+}
+
+.alerta-badge-prioridad.Media {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.alerta-badge-prioridad.Baja {
+    background: #e0f2fe;
+    color: #075985;
+}
+
+.alerta-badge-origen {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: #f1f3f5;
+    color: #495057;
+}
+
+.alerta-btn-accion {
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+}
+
+.alerta-btn-accion.cobrar {
+    background: #28a745;
+    color: #ffffff;
+}
+
+.alerta-btn-accion.cobrar:hover {
+    background: #218838;
+}
+
+.alerta-btn-accion.resolver {
+    background: #f0fdf4;
+    color: #15803d;
+    border-color: #bbf7d0;
+}
+
+.alerta-btn-accion.resolver:hover {
+    background: #dcfce7;
+}
+
+.banner-alertas-clienta {
+    background: #fff8e6;
+    border: 1.5px solid #e6c883;
+    border-left: 4px solid #d4a347;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+}
+
+.banner-alertas-clienta.tiene-alta {
+    background: #fff5f5;
+    border-color: #f5c6cb;
+    border-left-color: #dc3545;
+}
+
+.alerta-tipo-pills {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.alerta-tipo-pill {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1.5px solid #dcdcdc;
+    background: #fff;
+    color: #555;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: all 0.2s;
+}
+
+.alerta-tipo-pill.activo {
+    border-color: var(--mostaza);
+    background: #fdfaf2;
+    color: #6b521e;
+}
+
+.form-campos-alerta {
+    display: flex;
+    flex-direction: column;
+}
+
+.form-campos-alerta.modo-clienta #grupoAlertaClienta { order: 1; }
+.form-campos-alerta.modo-clienta #grupoAlertaTitulo { order: 2; }
+.form-campos-alerta.modo-clienta #grupoAlertaPrioridad { order: 3; }
+.form-campos-alerta.modo-clienta #grupoAlertaDescripcion { order: 4; }
+
+.form-campos-alerta.modo-fecha #grupoAlertaTitulo { order: 1; }
+.form-campos-alerta.modo-fecha #grupoAlertaFecha { order: 2; }
+.form-campos-alerta.modo-fecha #grupoAlertaPrioridad { order: 3; }
+.form-campos-alerta.modo-fecha #grupoAlertaDescripcion { order: 4; }
+
+.alerta-dias-semana-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.btn-dia-semana {
+    height: 36px;
+    border-radius: 8px;
+    border: 1.5px solid #dcdcdc;
+    background: #ffffff;
+    color: #555555;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.btn-dia-semana:hover {
+    border-color: var(--mostaza);
+    color: var(--mostaza);
+}
+
+.btn-dia-semana.activo {
+    background: var(--mostaza);
+    border-color: var(--mostaza);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(212, 163, 71, 0.3);
+}
+
+.alerta-badge-repeticion {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: #f3e8ff;
+    color: #6b21a8;
+}
+
+@media (max-width: 768px) {
+    .dropdown-alertas {
+        position: fixed;
+        top: 64px;
+        right: 12px;
+        left: 12px;
+        width: auto;
+        max-width: none;
+    }
+}

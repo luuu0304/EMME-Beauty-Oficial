@@ -2931,6 +2931,684 @@ const ejecutarAvisoEmpleadas = async () => {
     }
 };
 
+// ==========================================================================
+// 9.5. MÓDULO DE ALERTAS Y RECORDATORIOS (Solo Administradoras)
+// ==========================================================================
+let tablaAlertasAsegurada = false;
+
+async function asegurarTablaAlertas(pool) {
+    if (tablaAlertasAsegurada) return;
+    await pool.request().query(`
+        IF OBJECT_ID('Alerta', 'U') IS NULL
+        BEGIN
+            CREATE TABLE Alerta (
+                Id_Alerta INT IDENTITY(1,1) PRIMARY KEY,
+                Tipo VARCHAR(20) NOT NULL DEFAULT 'Fecha' CHECK (Tipo IN ('Fecha', 'Clienta')),
+                Id_Clienta INT NULL FOREIGN KEY REFERENCES Clienta(Id_Clienta) ON DELETE CASCADE,
+                Titulo VARCHAR(150) NOT NULL,
+                Descripcion VARCHAR(500) NULL,
+                Prioridad VARCHAR(10) NOT NULL DEFAULT 'Media' CHECK (Prioridad IN ('Alta', 'Media', 'Baja')),
+                Fecha_Disparo DATETIME NULL,
+                Repeticion VARCHAR(20) NOT NULL DEFAULT 'Ninguna' CHECK (Repeticion IN ('Ninguna', 'Diaria', 'Semanal', 'Mensual')),
+                Dias_Semana VARCHAR(20) NULL,
+                Estado VARCHAR(20) NOT NULL DEFAULT 'Activa' CHECK (Estado IN ('Activa', 'Resuelta')),
+                Creada_Por VARCHAR(100) NULL,
+                Fecha_Creacion DATETIME NOT NULL DEFAULT GETDATE(),
+                Fecha_Resolucion DATETIME NULL
+            );
+        END
+        ELSE
+        BEGIN
+            IF COL_LENGTH('Alerta', 'Repeticion') IS NULL
+                ALTER TABLE Alerta ADD Repeticion VARCHAR(20) NOT NULL DEFAULT 'Ninguna' CHECK (Repeticion IN ('Ninguna', 'Diaria', 'Semanal', 'Mensual'));
+            IF COL_LENGTH('Alerta', 'Dias_Semana') IS NULL
+                ALTER TABLE Alerta ADD Dias_Semana VARCHAR(20) NULL;
+        END
+    `);
+    tablaAlertasAsegurada = true;
+}
+
+function normalizarFechaISO(valor) {
+    if (!valor) return null;
+    const str = String(valor).trim();
+    if (!str) return null;
+    // Acepta 'YYYY-MM-DDTHH:mm' o 'YYYY-MM-DD HH:mm:ss'
+    const limpio = str.replace(' ', 'T');
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(limpio)) {
+        return `${limpio}:00`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(limpio)) {
+        return limpio.slice(0, 19);
+    }
+    return null;
+}
+
+function normalizarDiasSemana(valor) {
+    if (valor === null || valor === undefined) return null;
+    const partes = Array.isArray(valor)
+        ? valor
+        : String(valor).split(',');
+    const validos = [...new Set(
+        partes
+            .map(x => parseInt(String(x).trim(), 10))
+            .filter(n => !isNaN(n) && n >= 0 && n <= 6)
+    )].sort((a, b) => a - b);
+    return validos.length > 0 ? validos.join(',') : null;
+}
+
+function formatearDateLocalISO(d) {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}`;
+}
+
+function calcularProximaFechaRecurrente(fechaBaseValor, repeticion, diasSemanaStr, ahoraDate = new Date()) {
+    const base = fechaBaseValor ? new Date(fechaBaseValor) : new Date(ahoraDate);
+    if (isNaN(base.getTime())) return null;
+
+    const hora = base.getHours();
+    const minuto = base.getMinutes();
+    const ahora = new Date(ahoraDate);
+
+    if (repeticion === 'Diaria') {
+        const candidata = new Date(base.getFullYear(), base.getMonth(), base.getDate(), hora, minuto, 0, 0);
+        let guard = 0;
+        while (candidata <= ahora && guard < 4000) {
+            candidata.setDate(candidata.getDate() + 1);
+            guard++;
+        }
+        return candidata;
+    }
+
+    if (repeticion === 'Semanal') {
+        const diasNorm = normalizarDiasSemana(diasSemanaStr);
+        const diasPermitidos = diasNorm
+            ? diasNorm.split(',').map(Number)
+            : [base.getDay()];
+        const candidata = new Date(base.getFullYear(), base.getMonth(), base.getDate(), hora, minuto, 0, 0);
+        // Avanzar al menos 1 día desde la base o hasta superar 'ahora'
+        candidata.setDate(candidata.getDate() + 1);
+        let guard = 0;
+        while ((candidata <= ahora || !diasPermitidos.includes(candidata.getDay())) && guard < 4000) {
+            candidata.setDate(candidata.getDate() + 1);
+            guard++;
+        }
+        return candidata;
+    }
+
+    if (repeticion === 'Mensual') {
+        const diaObjetivo = base.getDate();
+        let anio = base.getFullYear();
+        let mes = base.getMonth();
+        let candidata = new Date(anio, mes, Math.min(diaObjetivo, new Date(anio, mes + 1, 0).getDate()), hora, minuto, 0, 0);
+        let guard = 0;
+        while (candidata <= ahora && guard < 600) {
+            mes += 1;
+            if (mes > 11) {
+                mes = 0;
+                anio += 1;
+            }
+            const ultimoDiaMes = new Date(anio, mes + 1, 0).getDate();
+            candidata = new Date(anio, mes, Math.min(diaObjetivo, ultimoDiaMes), hora, minuto, 0, 0);
+            guard++;
+        }
+        return candidata;
+    }
+
+    return null;
+}
+
+// 1. Obtener alertas activas del momento (Automáticas + Manuales por Fecha + Manuales por Clienta con turno hoy/impago)
+app.get('/api/alertas', verificarNoEmpleada, async (req, res) => {
+    try {
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        // A) Alertas Automáticas: Turnos sin cobrar (últimos 7 días)
+        //    - Días anteriores (hasta 7 días atrás) -> Prioridad Alta
+        //    - Hoy, finalizados hace >= 2 horas -> Prioridad Media
+        const resTurnosImpagos = await pool.request().query(`
+            SELECT
+                t.Id_Turno,
+                t.Id_Clienta,
+                c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
+                s.Nombre AS Nombre_Servicio,
+                s.Precio_Base,
+                ISNULL(s.Duracion_Minutos, 30) AS Duracion_Minutos,
+                a.Nombre AS Nombre_Area,
+                e.Nombre_Ap AS Nombre_Empleada,
+                t.Fecha_Hora,
+                COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora)) AS Fecha_Fin_Efectiva,
+                t.Estado,
+                t.Color,
+                ISNULL(t.Sena_Monto, 0) AS Sena_Monto,
+                t.Comentario_Admin,
+                CASE
+                    WHEN CAST(t.Fecha_Hora AS DATE) < CAST(GETDATE() AS DATE) THEN 'Alta'
+                    ELSE 'Media'
+                END AS Prioridad,
+                DATEDIFF(MINUTE, COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora)), GETDATE()) AS Minutos_Atraso
+            FROM Turno t
+            JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
+            JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+            LEFT JOIN Area a ON s.Id_Area = a.Id_Area
+            JOIN Empleada e ON t.Id_Empleada = e.Id_Empleada
+            WHERE t.Estado IN ('Pendiente', 'En progreso')
+              AND CAST(t.Fecha_Hora AS DATE) >= CAST(DATEADD(DAY, -7, GETDATE()) AS DATE)
+              AND (
+                  CAST(t.Fecha_Hora AS DATE) < CAST(GETDATE() AS DATE)
+                  OR (
+                      CAST(t.Fecha_Hora AS DATE) = CAST(GETDATE() AS DATE)
+                      AND DATEADD(MINUTE, 120, COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora))) <= GETDATE()
+                  )
+              )
+            ORDER BY t.Fecha_Hora ASC
+        `);
+
+        // B) Alertas Manuales por Fecha ya disparadas
+        const resManualesFecha = await pool.request().query(`
+            SELECT
+                a.Id_Alerta, a.Tipo, a.Id_Clienta, a.Titulo, a.Descripcion,
+                a.Prioridad, a.Fecha_Disparo, a.Repeticion, a.Dias_Semana,
+                a.Estado, a.Creada_Por, a.Fecha_Creacion
+            FROM Alerta a
+            WHERE a.Estado = 'Activa'
+              AND a.Tipo = 'Fecha'
+              AND (a.Fecha_Disparo IS NULL OR a.Fecha_Disparo <= GETDATE())
+            ORDER BY ISNULL(a.Fecha_Disparo, a.Fecha_Creacion) ASC
+        `);
+
+        // C) Alertas Manuales por Clienta activas cuando la clienta tiene turno hoy o un turno impago reciente (7 días)
+        const resManualesClienta = await pool.request().query(`
+            SELECT
+                a.Id_Alerta, a.Tipo, a.Id_Clienta,
+                c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
+                a.Titulo, a.Descripcion, a.Prioridad, a.Estado, a.Creada_Por, a.Fecha_Creacion,
+                turnoRel.Id_Turno AS Turno_Id,
+                turnoRel.Fecha_Hora AS Turno_Fecha_Hora,
+                turnoRel.Nombre_Servicio AS Turno_Servicio,
+                turnoRel.Precio_Base AS Turno_Precio_Base,
+                turnoRel.Nombre_Area AS Turno_Area,
+                turnoRel.Nombre_Empleada AS Turno_Empleada,
+                turnoRel.Estado AS Turno_Estado,
+                turnoRel.Color AS Turno_Color,
+                turnoRel.Sena_Monto AS Turno_Sena_Monto,
+                turnoRel.Comentario_Admin AS Turno_Comentario_Admin
+            FROM Alerta a
+            JOIN Clienta c ON a.Id_Clienta = c.Id_Clienta
+            CROSS APPLY (
+                SELECT TOP 1
+                    t.Id_Turno, t.Fecha_Hora, t.Estado, t.Color, ISNULL(t.Sena_Monto, 0) AS Sena_Monto,
+                    t.Comentario_Admin, s.Nombre AS Nombre_Servicio, s.Precio_Base,
+                    ar.Nombre AS Nombre_Area, e.Nombre_Ap AS Nombre_Empleada
+                FROM Turno t
+                JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+                LEFT JOIN Area ar ON s.Id_Area = ar.Id_Area
+                JOIN Empleada e ON t.Id_Empleada = e.Id_Empleada
+                WHERE t.Id_Clienta = a.Id_Clienta
+                  AND t.Estado != 'Cancelado'
+                  AND (
+                      CAST(t.Fecha_Hora AS DATE) = CAST(GETDATE() AS DATE)
+                      OR (
+                          t.Estado IN ('Pendiente', 'En progreso')
+                          AND CAST(t.Fecha_Hora AS DATE) >= CAST(DATEADD(DAY, -7, GETDATE()) AS DATE)
+                          AND CAST(t.Fecha_Hora AS DATE) < CAST(GETDATE() AS DATE)
+                      )
+                  )
+                ORDER BY
+                    CASE WHEN CAST(t.Fecha_Hora AS DATE) = CAST(GETDATE() AS DATE) THEN 0 ELSE 1 END,
+                    t.Fecha_Hora ASC
+            ) turnoRel
+            WHERE a.Estado = 'Activa'
+              AND a.Tipo = 'Clienta'
+            ORDER BY turnoRel.Fecha_Hora ASC
+        `);
+
+        const alertas = [];
+
+        for (const t of resTurnosImpagos.recordset) {
+            alertas.push({
+                id: `turno-${t.Id_Turno}`,
+                origen: 'automatica',
+                subtipo: 'turno_impago',
+                prioridad: t.Prioridad,
+                titulo: `Turno sin cobrar — ${t.Nombre_Clienta}`,
+                descripcion: `${t.Nombre_Servicio} con ${t.Nombre_Empleada}`,
+                fechaReferencia: t.Fecha_Hora,
+                minutosAtraso: t.Minutos_Atraso,
+                turno: {
+                    Id_Turno: t.Id_Turno,
+                    Id_Clienta: t.Id_Clienta,
+                    Nombre_Clienta: t.Nombre_Clienta,
+                    Nombre_Servicio: t.Nombre_Servicio,
+                    Precio_Base: t.Precio_Base,
+                    Estado: t.Estado,
+                    Color: t.Color,
+                    Sena_Monto: t.Sena_Monto,
+                    Comentario_Admin: t.Comentario_Admin,
+                    Nombre_Area: t.Nombre_Area,
+                    Nombre_Empleada: t.Nombre_Empleada,
+                    Fecha_Hora: t.Fecha_Hora
+                }
+            });
+        }
+
+        for (const a of resManualesClienta.recordset) {
+            alertas.push({
+                id: `alerta-${a.Id_Alerta}`,
+                idAlerta: a.Id_Alerta,
+                origen: 'manual',
+                subtipo: 'clienta',
+                prioridad: a.Prioridad || 'Media',
+                titulo: a.Titulo,
+                descripcion: a.Descripcion || '',
+                idClienta: a.Id_Clienta,
+                nombreClienta: a.Nombre_Clienta,
+                fechaReferencia: a.Turno_Fecha_Hora || a.Fecha_Creacion,
+                creadaPor: a.Creada_Por,
+                turno: a.Turno_Id ? {
+                    Id_Turno: a.Turno_Id,
+                    Id_Clienta: a.Id_Clienta,
+                    Nombre_Clienta: a.Nombre_Clienta,
+                    Nombre_Servicio: a.Turno_Servicio,
+                    Precio_Base: a.Turno_Precio_Base,
+                    Estado: a.Turno_Estado,
+                    Color: a.Turno_Color,
+                    Sena_Monto: a.Turno_Sena_Monto,
+                    Comentario_Admin: a.Turno_Comentario_Admin,
+                    Nombre_Area: a.Turno_Area,
+                    Nombre_Empleada: a.Turno_Empleada,
+                    Fecha_Hora: a.Turno_Fecha_Hora
+                } : null
+            });
+        }
+
+        for (const a of resManualesFecha.recordset) {
+            alertas.push({
+                id: `alerta-${a.Id_Alerta}`,
+                idAlerta: a.Id_Alerta,
+                origen: 'manual',
+                subtipo: 'fecha',
+                prioridad: a.Prioridad || 'Media',
+                titulo: a.Titulo,
+                descripcion: a.Descripcion || '',
+                fechaReferencia: a.Fecha_Disparo || a.Fecha_Creacion,
+                repeticion: a.Repeticion || 'Ninguna',
+                diasSemana: a.Dias_Semana || null,
+                creadaPor: a.Creada_Por
+            });
+        }
+
+        const pesoPrioridad = { Alta: 1, Media: 2, Baja: 3 };
+        alertas.sort((x, y) => {
+            const pDiff = (pesoPrioridad[x.prioridad] || 2) - (pesoPrioridad[y.prioridad] || 2);
+            if (pDiff !== 0) return pDiff;
+            const fx = x.fechaReferencia ? new Date(x.fechaReferencia).getTime() : 0;
+            const fy = y.fechaReferencia ? new Date(y.fechaReferencia).getTime() : 0;
+            return fx - fy;
+        });
+
+        const altas = alertas.filter(a => a.prioridad === 'Alta').length;
+        const medias = alertas.filter(a => a.prioridad === 'Media').length;
+        const bajas = alertas.filter(a => a.prioridad === 'Baja').length;
+
+        res.json({
+            total: alertas.length,
+            altas,
+            medias,
+            bajas,
+            alertas
+        });
+    } catch (error) {
+        console.error('Error obteniendo alertas activas:', error);
+        res.status(500).json({ error: 'Error al obtener alertas' });
+    }
+});
+
+// 2. Listar todas las alertas manuales (para Configuración -> Alertas)
+app.get('/api/alertas/todas', verificarNoEmpleada, async (req, res) => {
+    try {
+        const { estado = 'todas', tipo = 'todos' } = req.query;
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const request = pool.request();
+        let whereClauses = ['1=1'];
+
+        if (estado === 'activas') {
+            whereClauses.push("a.Estado = 'Activa'");
+        } else if (estado === 'resueltas') {
+            whereClauses.push("a.Estado = 'Resuelta'");
+        }
+
+        if (tipo === 'Clienta' || tipo === 'Fecha') {
+            request.input('Tipo', sql.VarChar(20), tipo);
+            whereClauses.push('a.Tipo = @Tipo');
+        }
+
+        const result = await request.query(`
+            SELECT
+                a.Id_Alerta, a.Tipo, a.Id_Clienta,
+                CASE WHEN c.Id_Clienta IS NOT NULL THEN c.Nombre + ' ' + c.Apellido ELSE NULL END AS Nombre_Clienta,
+                a.Titulo, a.Descripcion, a.Prioridad, a.Fecha_Disparo,
+                ISNULL(a.Repeticion, 'Ninguna') AS Repeticion, a.Dias_Semana,
+                a.Estado, a.Creada_Por, a.Fecha_Creacion, a.Fecha_Resolucion,
+                CASE
+                    WHEN a.Estado = 'Resuelta' THEN 'Resuelta'
+                    WHEN a.Tipo = 'Fecha' AND a.Fecha_Disparo IS NOT NULL AND a.Fecha_Disparo > GETDATE() THEN 'Programada'
+                    WHEN a.Tipo = 'Clienta' THEN 'En espera (próximo turno)'
+                    ELSE 'Activa'
+                END AS Situacion
+            FROM Alerta a
+            LEFT JOIN Clienta c ON a.Id_Clienta = c.Id_Clienta
+            WHERE ${whereClauses.join(' AND ')}
+            ORDER BY
+                CASE WHEN a.Estado = 'Activa' THEN 0 ELSE 1 END,
+                CASE a.Prioridad WHEN 'Alta' THEN 1 WHEN 'Media' THEN 2 ELSE 3 END,
+                a.Fecha_Creacion DESC
+        `);
+
+        res.json(result.recordset);
+    } catch (error) {
+        console.error('Error listando todas las alertas:', error);
+        res.status(500).json({ error: 'Error al listar alertas' });
+    }
+});
+
+// 3. Alertas activas asociadas a una clienta puntual (para Nuevo Turno, Detalle/Cobro y Perfil)
+app.get('/api/clientas/:id/alertas', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idClienta = parseInt(req.params.id, 10);
+        if (!idClienta) return res.status(400).json({ error: 'ID de clienta inválido' });
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const result = await pool.request()
+            .input('Id_Clienta', sql.Int, idClienta)
+            .query(`
+                SELECT Id_Alerta, Tipo, Id_Clienta, Titulo, Descripcion, Prioridad, Estado, Creada_Por, Fecha_Creacion
+                FROM Alerta
+                WHERE Id_Clienta = @Id_Clienta
+                  AND Tipo = 'Clienta'
+                  AND Estado = 'Activa'
+                ORDER BY
+                    CASE Prioridad WHEN 'Alta' THEN 1 WHEN 'Media' THEN 2 ELSE 3 END,
+                    Fecha_Creacion DESC
+            `);
+
+        res.json(result.recordset);
+    } catch (error) {
+        console.error('Error obteniendo alertas de clienta:', error);
+        res.status(500).json({ error: 'Error al obtener alertas de la clienta' });
+    }
+});
+
+// 4. Crear nueva alerta manual
+app.post('/api/alertas', verificarNoEmpleada, async (req, res) => {
+    try {
+        const { Tipo, Id_Clienta, Titulo, Descripcion, Prioridad, Fecha_Disparo, Repeticion, Dias_Semana } = req.body || {};
+        const tipoFinal = Tipo === 'Clienta' ? 'Clienta' : 'Fecha';
+        const tituloLimpio = String(Titulo || '').trim();
+        const descLimpia = String(Descripcion || '').trim() || null;
+        const prioridadFinal = ['Alta', 'Media', 'Baja'].includes(Prioridad) ? Prioridad : 'Media';
+        const repeticionValida = ['Ninguna', 'Diaria', 'Semanal', 'Mensual'].includes(Repeticion) ? Repeticion : 'Ninguna';
+        const repeticionFinal = tipoFinal === 'Fecha' ? repeticionValida : 'Ninguna';
+        const diasSemanaFinal = (tipoFinal === 'Fecha' && repeticionFinal === 'Semanal')
+            ? normalizarDiasSemana(Dias_Semana)
+            : null;
+
+        if (!tituloLimpio) {
+            return res.status(400).json({ error: 'El título de la alerta es obligatorio.' });
+        }
+
+        const idClientaNum = tipoFinal === 'Clienta' ? parseInt(Id_Clienta, 10) : null;
+        if (tipoFinal === 'Clienta' && !idClientaNum) {
+            return res.status(400).json({ error: 'Debés seleccionar una clienta para este tipo de alerta.' });
+        }
+
+        const fechaIso = tipoFinal === 'Fecha' ? normalizarFechaISO(Fecha_Disparo) : null;
+        const creadaPor = (req.usuario && (req.usuario.nombre || req.usuario.username)) || 'Admin';
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const result = await pool.request()
+            .input('Tipo', sql.VarChar(20), tipoFinal)
+            .input('Id_Clienta', sql.Int, idClientaNum)
+            .input('Titulo', sql.VarChar(150), tituloLimpio.slice(0, 150))
+            .input('Descripcion', sql.VarChar(500), descLimpia ? descLimpia.slice(0, 500) : null)
+            .input('Prioridad', sql.VarChar(10), prioridadFinal)
+            .input('Fecha_Disparo', sql.VarChar(30), fechaIso)
+            .input('Repeticion', sql.VarChar(20), repeticionFinal)
+            .input('Dias_Semana', sql.VarChar(20), diasSemanaFinal)
+            .input('Creada_Por', sql.VarChar(100), String(creadaPor).slice(0, 100))
+            .query(`
+                INSERT INTO Alerta (Tipo, Id_Clienta, Titulo, Descripcion, Prioridad, Fecha_Disparo, Repeticion, Dias_Semana, Estado, Creada_Por)
+                OUTPUT INSERTED.Id_Alerta
+                VALUES (
+                    @Tipo,
+                    @Id_Clienta,
+                    @Titulo,
+                    @Descripcion,
+                    @Prioridad,
+                    CASE
+                        WHEN @Tipo = 'Clienta' THEN NULL
+                        WHEN @Fecha_Disparo IS NOT NULL THEN TRY_CONVERT(DATETIME, @Fecha_Disparo, 126)
+                        ELSE GETDATE()
+                    END,
+                    @Repeticion,
+                    @Dias_Semana,
+                    'Activa',
+                    @Creada_Por
+                )
+            `);
+
+        res.status(201).json({
+            ok: true,
+            idAlerta: result.recordset[0].Id_Alerta,
+            message: 'Alerta creada correctamente.'
+        });
+    } catch (error) {
+        console.error('Error creando alerta:', error);
+        res.status(500).json({ error: 'Error al crear la alerta.' });
+    }
+});
+
+// 5. Editar alerta manual
+app.put('/api/alertas/:id', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idAlerta = parseInt(req.params.id, 10);
+        if (!idAlerta) return res.status(400).json({ error: 'ID de alerta inválido.' });
+
+        const { Tipo, Id_Clienta, Titulo, Descripcion, Prioridad, Fecha_Disparo, Repeticion, Dias_Semana } = req.body || {};
+        const tipoFinal = Tipo === 'Clienta' ? 'Clienta' : 'Fecha';
+        const tituloLimpio = String(Titulo || '').trim();
+        const descLimpia = String(Descripcion || '').trim() || null;
+        const prioridadFinal = ['Alta', 'Media', 'Baja'].includes(Prioridad) ? Prioridad : 'Media';
+        const repeticionValida = ['Ninguna', 'Diaria', 'Semanal', 'Mensual'].includes(Repeticion) ? Repeticion : 'Ninguna';
+        const repeticionFinal = tipoFinal === 'Fecha' ? repeticionValida : 'Ninguna';
+        const diasSemanaFinal = (tipoFinal === 'Fecha' && repeticionFinal === 'Semanal')
+            ? normalizarDiasSemana(Dias_Semana)
+            : null;
+
+        if (!tituloLimpio) {
+            return res.status(400).json({ error: 'El título de la alerta es obligatorio.' });
+        }
+
+        const idClientaNum = tipoFinal === 'Clienta' ? parseInt(Id_Clienta, 10) : null;
+        if (tipoFinal === 'Clienta' && !idClientaNum) {
+            return res.status(400).json({ error: 'Debés seleccionar una clienta para este tipo de alerta.' });
+        }
+
+        const fechaIso = tipoFinal === 'Fecha' ? normalizarFechaISO(Fecha_Disparo) : null;
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const result = await pool.request()
+            .input('Id_Alerta', sql.Int, idAlerta)
+            .input('Tipo', sql.VarChar(20), tipoFinal)
+            .input('Id_Clienta', sql.Int, idClientaNum)
+            .input('Titulo', sql.VarChar(150), tituloLimpio.slice(0, 150))
+            .input('Descripcion', sql.VarChar(500), descLimpia ? descLimpia.slice(0, 500) : null)
+            .input('Prioridad', sql.VarChar(10), prioridadFinal)
+            .input('Fecha_Disparo', sql.VarChar(30), fechaIso)
+            .input('Repeticion', sql.VarChar(20), repeticionFinal)
+            .input('Dias_Semana', sql.VarChar(20), diasSemanaFinal)
+            .query(`
+                UPDATE Alerta
+                SET Tipo = @Tipo,
+                    Id_Clienta = @Id_Clienta,
+                    Titulo = @Titulo,
+                    Descripcion = @Descripcion,
+                    Prioridad = @Prioridad,
+                    Fecha_Disparo = CASE
+                        WHEN @Tipo = 'Clienta' THEN NULL
+                        WHEN @Fecha_Disparo IS NOT NULL THEN TRY_CONVERT(DATETIME, @Fecha_Disparo, 126)
+                        ELSE ISNULL(Fecha_Disparo, GETDATE())
+                    END,
+                    Repeticion = @Repeticion,
+                    Dias_Semana = @Dias_Semana
+                WHERE Id_Alerta = @Id_Alerta
+            `);
+
+        if (result.rowsAffected[0] === 0) {
+            return res.status(404).json({ error: 'Alerta no encontrada.' });
+        }
+
+        res.json({ ok: true, message: 'Alerta actualizada correctamente.' });
+    } catch (error) {
+        console.error('Error actualizando alerta:', error);
+        res.status(500).json({ error: 'Error al actualizar la alerta.' });
+    }
+});
+
+// 6. Marcar alerta manual como resuelta (si es recurrente, reprograma a la próxima ocurrencia futura)
+app.put('/api/alertas/:id/resolver', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idAlerta = parseInt(req.params.id, 10);
+        if (!idAlerta) return res.status(400).json({ error: 'ID de alerta inválido.' });
+        const definitiva = Boolean(req.body && req.body.definitiva);
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const actualRes = await pool.request()
+            .input('Id_Alerta', sql.Int, idAlerta)
+            .query(`
+                SELECT Id_Alerta, Tipo, Fecha_Disparo, ISNULL(Repeticion, 'Ninguna') AS Repeticion, Dias_Semana, GETDATE() AS Ahora
+                FROM Alerta
+                WHERE Id_Alerta = @Id_Alerta
+            `);
+
+        if (actualRes.recordset.length === 0) {
+            return res.status(404).json({ error: 'Alerta no encontrada.' });
+        }
+
+        const alerta = actualRes.recordset[0];
+        if (!definitiva && alerta.Tipo === 'Fecha' && alerta.Repeticion && alerta.Repeticion !== 'Ninguna') {
+            const proximaDate = calcularProximaFechaRecurrente(
+                alerta.Fecha_Disparo || alerta.Ahora,
+                alerta.Repeticion,
+                alerta.Dias_Semana,
+                alerta.Ahora
+            );
+            if (proximaDate) {
+                const proximaIso = formatearDateLocalISO(proximaDate);
+                await pool.request()
+                    .input('Id_Alerta', sql.Int, idAlerta)
+                    .input('ProximaFecha', sql.VarChar(30), proximaIso)
+                    .query(`
+                        UPDATE Alerta
+                        SET Fecha_Disparo = TRY_CONVERT(DATETIME, @ProximaFecha, 126),
+                            Estado = 'Activa',
+                            Fecha_Resolucion = NULL
+                        WHERE Id_Alerta = @Id_Alerta
+                    `);
+
+                const diaTxt = proximaDate.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
+                const horaTxt = proximaDate.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+                return res.json({
+                    ok: true,
+                    recurrente: true,
+                    proximaFecha: proximaIso,
+                    message: `Resuelta por hoy. Próximo aviso: ${diaTxt} ${horaTxt} hs.`
+                });
+            }
+        }
+
+        await pool.request()
+            .input('Id_Alerta', sql.Int, idAlerta)
+            .query(`
+                UPDATE Alerta
+                SET Estado = 'Resuelta', Fecha_Resolucion = GETDATE()
+                WHERE Id_Alerta = @Id_Alerta
+            `);
+
+        res.json({ ok: true, recurrente: false, message: 'Alerta marcada como resuelta.' });
+    } catch (error) {
+        console.error('Error resolviendo alerta:', error);
+        res.status(500).json({ error: 'Error al resolver la alerta.' });
+    }
+});
+
+// 7. Reactivar alerta resuelta
+app.put('/api/alertas/:id/reactivar', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idAlerta = parseInt(req.params.id, 10);
+        if (!idAlerta) return res.status(400).json({ error: 'ID de alerta inválido.' });
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const result = await pool.request()
+            .input('Id_Alerta', sql.Int, idAlerta)
+            .query(`
+                UPDATE Alerta
+                SET Estado = 'Activa', Fecha_Resolucion = NULL
+                WHERE Id_Alerta = @Id_Alerta
+            `);
+
+        if (result.rowsAffected[0] === 0) {
+            return res.status(404).json({ error: 'Alerta no encontrada.' });
+        }
+
+        res.json({ ok: true, message: 'Alerta reactivada.' });
+    } catch (error) {
+        console.error('Error reactivando alerta:', error);
+        res.status(500).json({ error: 'Error al reactivar la alerta.' });
+    }
+});
+
+// 8. Eliminar alerta manual
+app.delete('/api/alertas/:id', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idAlerta = parseInt(req.params.id, 10);
+        if (!idAlerta) return res.status(400).json({ error: 'ID de alerta inválido.' });
+
+        let pool = await sql.connect(dbConfig);
+        await asegurarTablaAlertas(pool);
+
+        const result = await pool.request()
+            .input('Id_Alerta', sql.Int, idAlerta)
+            .query('DELETE FROM Alerta WHERE Id_Alerta = @Id_Alerta');
+
+        if (result.rowsAffected[0] === 0) {
+            return res.status(404).json({ error: 'Alerta no encontrada.' });
+        }
+
+        res.json({ ok: true, message: 'Alerta eliminada.' });
+    } catch (error) {
+        console.error('Error eliminando alerta:', error);
+        res.status(500).json({ error: 'Error al eliminar la alerta.' });
+    }
+});
+
 // Programación automática diaria con node-cron
 const programarRecordatorios = () => {
     cron.schedule('0 10 * * *', () => {

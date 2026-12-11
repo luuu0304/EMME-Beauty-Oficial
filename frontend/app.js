@@ -172,7 +172,8 @@ function aplicarPermisos(rol) {
         'btnVistaConfigServicios',
         'btnVistaConfigHorarios',
         'btnVistaConfigPagos',
-        'btnVistaConfigBot'
+        'btnVistaConfigBot',
+        'btnVistaConfigAlertas'
     ];
     tabsSoloAdminConfig.forEach(idBtn => {
         const btn = document.getElementById(idBtn);
@@ -186,6 +187,12 @@ function aplicarPermisos(rol) {
     });
     if (rol === 'Empleada' && typeof cambiarVistaConfig === 'function') {
         cambiarVistaConfig('perfil');
+    }
+
+    // Campanita de alertas: exclusiva de Administradoras
+    const contenedorCampana = document.getElementById('contenedorCampanaAlertas');
+    if (contenedorCampana) {
+        contenedorCampana.style.display = (rol === 'Empleada') ? 'none' : 'inline-flex';
     }
 
     if (rol === 'Empleada') {
@@ -263,6 +270,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         cargarExtrasDisponibles();
         cargarMediosDePago();
         cargarDatosDashboard();
+        if (rol !== 'Empleada' && typeof inicializarSistemaAlertas === 'function') {
+            inicializarSistemaAlertas();
+        }
 
         // 2.3. INICIALIZACIÓN DE CALENDARIOS (Agenda)
         inicializarFechaAgenda();
@@ -699,6 +709,7 @@ function abrirModalTurno() {
     if (btnLimpiar) btnLimpiar.style.display = 'none';
     const dropdown = document.getElementById('dropdownClientas');
     if (dropdown) dropdown.style.display = 'none';
+    if (typeof limpiarBannerAlertasNuevoTurno === 'function') limpiarBannerAlertasNuevoTurno();
 
     const selectArea = document.getElementById('areaTurno');
     const selectServicio = document.getElementById('servicioTurno');
@@ -1200,6 +1211,9 @@ function agendarTurnoRapido(idClienta, nombre, apellido) {
         inputOculto.value = idClienta;
         inputBuscar.value = (nombre + (apellido ? ' ' + apellido : '')).trim();
         if (btnLimpiar) btnLimpiar.style.display = 'flex';
+        if (typeof cargarAlertasClientaEnNuevoTurno === 'function') {
+            cargarAlertasClientaEnNuevoTurno(idClienta);
+        }
     }
 }
 
@@ -2455,6 +2469,9 @@ function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBa
     }
 
     cargarFidelidadEnCobro(idTurno, idClienta, estado);
+    if (typeof cargarAlertasClientaEnDetalleTurno === 'function') {
+        cargarAlertasClientaEnDetalleTurno(idTurno, idClienta);
+    }
     
     if (modalDetalleTurno) modalDetalleTurno.classList.add('active');
 }
@@ -2691,6 +2708,7 @@ async function cancelarTurnoDesdeModal() {
             mostrarNotificacion("Turno cancelado exitosamente", "success");
             cerrarModalDetalleTurno();
             await actualizarAgendaActiva();
+            if (typeof cargarAlertasActivas === 'function') cargarAlertasActivas();
         } else {
             let mensajeError = "Error al cancelar el turno";
             try {
@@ -3585,6 +3603,9 @@ async function verPerfilClienta(idClienta, nombre, apellido) {
 
     cerrarEditorSelloPerfil();
     cargarFidelidadPerfilClienta(idClienta);
+    if (typeof cargarAlertasEnPerfilClienta === 'function') {
+        cargarAlertasEnPerfilClienta(idClienta);
+    }
     
     const listaHistorial = document.getElementById('listaHistorialClienta');
     listaHistorial.innerHTML = '<p style="text-align:center; color:#888;">Cargando historial...</p>';
@@ -4130,6 +4151,9 @@ document.addEventListener('DOMContentLoaded', () => {
         dropdownClientas.style.display = 'none';
         indiceResaltado = -1;
         if (btnLimpiar) btnLimpiar.style.display = 'flex';
+        if (typeof cargarAlertasClientaEnNuevoTurno === 'function') {
+            cargarAlertasClientaEnNuevoTurno(c.Id_Clienta);
+        }
 
         // Pasamos el foco al siguiente campo (Área) si está disponible
         const selectArea = document.getElementById('areaTurno');
@@ -6120,6 +6144,9 @@ async function cargarDatosDashboard(desdeCustom = null, hastaCustom = null) {
 
     // Leemos el token para saber quién inició sesión
     const rol = localStorage.getItem('emme_rol');
+    if (rol !== 'Empleada' && typeof cargarAlertasActivas === 'function') {
+        cargarAlertasActivas();
+    }
     const token = localStorage.getItem('emme_token');
     let idEmpleada = '';
     
@@ -6338,6 +6365,7 @@ function cambiarVistaConfig(vista) {
     const vistaHorarios = document.getElementById('vistaConfigHorarios');
     const vistaPagos = document.getElementById('vistaConfigPagos'); 
     const vistaBot = document.getElementById('seccion-bot');
+    const vistaAlertas = document.getElementById('vistaConfigAlertas');
     const vistaPerfil = document.getElementById('vistaConfigPerfil');
     
     const btnGastos = document.getElementById('btnVistaConfigGastos');
@@ -6345,6 +6373,7 @@ function cambiarVistaConfig(vista) {
     const btnHorarios = document.getElementById('btnVistaConfigHorarios');
     const btnPagos = document.getElementById('btnVistaConfigPagos'); 
     const btnBot = document.getElementById('btnVistaConfigBot');
+    const btnAlertas = document.getElementById('btnVistaConfigAlertas');
     const btnPerfil = document.getElementById('btnVistaConfigPerfil');
 
     if (vistaGastos) vistaGastos.style.display = 'none';
@@ -6352,6 +6381,7 @@ function cambiarVistaConfig(vista) {
     if (vistaHorarios) vistaHorarios.style.display = 'none';
     if (vistaPagos) vistaPagos.style.display = 'none';
     if (vistaBot) vistaBot.style.display = 'none';
+    if (vistaAlertas) vistaAlertas.style.display = 'none';
     if (vistaPerfil) vistaPerfil.style.display = 'none';
     
     if (btnGastos) btnGastos.classList.remove('active');
@@ -6359,6 +6389,7 @@ function cambiarVistaConfig(vista) {
     if (btnHorarios) btnHorarios.classList.remove('active');
     if (btnPagos) btnPagos.classList.remove('active');
     if (btnBot) btnBot.classList.remove('active');
+    if (btnAlertas) btnAlertas.classList.remove('active');
     if (btnPerfil) btnPerfil.classList.remove('active');
 
     // 3. Mostramos solo la vista que el usuario seleccionó
@@ -6389,6 +6420,11 @@ function cambiarVistaConfig(vista) {
         
         if (typeof chequearEstadoBot === 'function') chequearEstadoBot();
         if (typeof cargarTablaPlantillasBot === 'function') cargarTablaPlantillasBot();
+
+    } else if (vista === 'alertas') {
+        if (vistaAlertas) vistaAlertas.style.display = 'block';
+        if (btnAlertas) btnAlertas.classList.add('active');
+        if (typeof cargarTablaConfigAlertas === 'function') cargarTablaConfigAlertas();
 
     } else if (vista === 'perfil') {
         if (vistaPerfil) vistaPerfil.style.display = 'block';
@@ -7567,3 +7603,1031 @@ const guardarPlantillaBot = async () => {
         mostrarNotificacion('Error de conexión con el servidor.', 'error');
     }
 };
+
+
+// ==========================================================================
+// 12. MÓDULO DE ALERTAS Y RECORDATORIOS (Solo Administradoras)
+// ==========================================================================
+let estadoAlertasActivas = { total: 0, altas: 0, medias: 0, bajas: 0, alertas: [] };
+let listaTodasAlertasCache = [];
+let intervaloRefrescoAlertas = null;
+
+function obtenerHeadersAlertas(conJson = false) {
+    const headers = {};
+    const token = localStorage.getItem('emme_token');
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (conJson) headers['Content-Type'] = 'application/json';
+    return headers;
+}
+
+function escaparHtmlAlerta(texto) {
+    return String(texto || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatearFechaCortaAlerta(fechaValor) {
+    if (!fechaValor) return '';
+    const d = new Date(fechaValor);
+    if (isNaN(d.getTime())) return '';
+    const hoy = new Date();
+    const esHoy = d.getFullYear() === hoy.getFullYear() &&
+        d.getMonth() === hoy.getMonth() &&
+        d.getDate() === hoy.getDate();
+    const horaStr = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+    if (esHoy) return `Hoy ${horaStr} hs`;
+    const diaStr = d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
+    return `${diaStr} ${horaStr} hs`;
+}
+
+function formatearFechaInputLocal(fechaValor) {
+    const d = fechaValor ? new Date(fechaValor) : new Date();
+    if (isNaN(d.getTime())) return '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+function inicializarSistemaAlertas() {
+    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+    cargarAlertasActivas();
+    if (intervaloRefrescoAlertas) clearInterval(intervaloRefrescoAlertas);
+    intervaloRefrescoAlertas = setInterval(() => {
+        if (localStorage.getItem('emme_token') && localStorage.getItem('emme_rol') !== 'Empleada') {
+            cargarAlertasActivas();
+        }
+    }, 120000); // cada 2 minutos
+}
+
+async function cargarAlertasActivas() {
+    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+    try {
+        const res = await fetch('/api/alertas', { headers: obtenerHeadersAlertas() });
+        if (!res.ok) return;
+        const data = await res.json();
+        estadoAlertasActivas = {
+            total: Number(data.total || 0),
+            altas: Number(data.altas || 0),
+            medias: Number(data.medias || 0),
+            bajas: Number(data.bajas || 0),
+            alertas: Array.isArray(data.alertas) ? data.alertas : []
+        };
+        renderizarCampanaAlertas();
+        renderizarAlertasEnResumenes();
+    } catch (error) {
+        console.error('Error cargando alertas activas:', error);
+    }
+}
+
+function formatearEtiquetaRepeticion(repeticion, diasSemana, fechaValor) {
+    if (!repeticion || repeticion === 'Ninguna') return '';
+    if (repeticion === 'Diaria') return 'Todos los días';
+
+    const nombresCortos = { 0: 'Dom', 1: 'Lun', 2: 'Mar', 3: 'Mié', 4: 'Jue', 5: 'Vie', 6: 'Sáb' };
+    const nombresPl = { 0: 'domingos', 1: 'lunes', 2: 'martes', 3: 'miércoles', 4: 'jueves', 5: 'viernes', 6: 'sábados' };
+
+    if (repeticion === 'Semanal') {
+        const ordenVisual = [1, 2, 3, 4, 5, 6, 0];
+        let dias = [];
+        if (diasSemana) {
+            dias = String(diasSemana).split(',').map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n) && n >= 0 && n <= 6);
+        } else if (fechaValor) {
+            const d = new Date(fechaValor);
+            if (!isNaN(d.getTime())) dias = [d.getDay()];
+        }
+        dias = ordenVisual.filter(d => dias.includes(d));
+        if (dias.length === 7) return 'Todos los días';
+        if (dias.length === 1) return `Todos los ${nombresPl[dias[0]]}`;
+        if (dias.length > 1) return `Cada ${dias.map(d => nombresCortos[d]).join(', ')}`;
+        return 'Semanal';
+    }
+
+    if (repeticion === 'Mensual') {
+        if (fechaValor) {
+            const d = new Date(fechaValor);
+            if (!isNaN(d.getTime())) return `Día ${d.getDate()} de cada mes`;
+        }
+        return 'Todos los meses';
+    }
+
+    return '';
+}
+
+function construirTarjetaAlertaHTML(alerta, contexto = 'dropdown') {
+    const prioridad = alerta.prioridad || 'Media';
+    const fechaTxt = formatearFechaCortaAlerta(alerta.fechaReferencia);
+    let etiquetaOrigen = 'Recordatorio';
+    if (alerta.subtipo === 'turno_impago') etiquetaOrigen = 'Sin cobrar';
+    else if (alerta.subtipo === 'clienta') etiquetaOrigen = `Clienta: ${alerta.nombreClienta || ''}`;
+
+    const etiquetaRep = alerta.subtipo === 'fecha'
+        ? formatearEtiquetaRepeticion(alerta.repeticion, alerta.diasSemana, alerta.fechaReferencia)
+        : '';
+
+    const botonesHTML = [];
+    if (alerta.subtipo === 'turno_impago' && alerta.turno) {
+        botonesHTML.push(`
+            <button type="button" class="alerta-btn-accion cobrar" onclick="abrirTurnoDesdeAlerta('${escaparHtmlAlerta(alerta.id)}')">
+                Ver / Cobrar
+            </button>
+        `);
+    } else if (alerta.idAlerta) {
+        if (alerta.turno) {
+            botonesHTML.push(`
+                <button type="button" class="alerta-btn-accion cobrar" style="background: #17a2b8;" onclick="abrirTurnoDesdeAlerta('${escaparHtmlAlerta(alerta.id)}')">
+                    Ver turno
+                </button>
+            `);
+        }
+        botonesHTML.push(`
+            <button type="button" class="alerta-btn-accion resolver" onclick="resolverAlertaManual(${alerta.idAlerta})">
+                Resolver
+            </button>
+        `);
+    }
+
+    return `
+        <div class="alerta-card-item prioridad-${escaparHtmlAlerta(prioridad)}">
+            <div style="min-width: 0; flex: 1;">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px;">
+                    <span class="alerta-badge-prioridad ${escaparHtmlAlerta(prioridad)}">${escaparHtmlAlerta(prioridad)}</span>
+                    <span class="alerta-badge-origen">${escaparHtmlAlerta(etiquetaOrigen)}</span>
+                    ${etiquetaRep ? `<span class="alerta-badge-repeticion">${escaparHtmlAlerta(etiquetaRep)}</span>` : ''}
+                    ${fechaTxt ? `<span style="font-size: 11px; color: #888;">${escaparHtmlAlerta(fechaTxt)}</span>` : ''}
+                </div>
+                <div style="font-size: ${contexto === 'resumenes' ? '14px' : '13px'}; font-weight: 600; color: #2c2c2c; line-height: 1.35;">
+                    ${escaparHtmlAlerta(alerta.titulo)}
+                </div>
+                ${alerta.descripcion ? `<div style="font-size: 12px; color: #666; margin-top: 3px; line-height: 1.35;">${escaparHtmlAlerta(alerta.descripcion)}</div>` : ''}
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-end; flex-shrink: 0;">
+                ${botonesHTML.join('')}
+            </div>
+        </div>
+    `;
+}
+
+function renderizarCampanaAlertas() {
+    const btnCampana = document.getElementById('btnCampanaAlertas');
+    const badge = document.getElementById('badgeCampanaAlertas');
+    const resumenHeader = document.getElementById('resumenContadoresDropdown');
+    const listaDropdown = document.getElementById('listaDropdownAlertas');
+
+    const { total, altas, medias, bajas, alertas } = estadoAlertasActivas;
+
+    if (badge) {
+        badge.textContent = total > 99 ? '99+' : String(total);
+        badge.classList.toggle('visible', total > 0);
+        badge.classList.toggle('alta', altas > 0);
+    }
+
+    if (btnCampana) {
+        btnCampana.classList.toggle('tiene-altas', altas > 0);
+    }
+
+    if (resumenHeader) {
+        if (total === 0) {
+            resumenHeader.textContent = 'Todo al día, sin pendientes';
+        } else {
+            const partes = [];
+            if (altas > 0) partes.push(`${altas} alta${altas > 1 ? 's' : ''}`);
+            if (medias > 0) partes.push(`${medias} media${medias > 1 ? 's' : ''}`);
+            if (bajas > 0) partes.push(`${bajas} baja${bajas > 1 ? 's' : ''}`);
+            resumenHeader.textContent = partes.join(' · ');
+        }
+    }
+
+    if (listaDropdown) {
+        if (alertas.length === 0) {
+            listaDropdown.innerHTML = `
+                <div style="text-align: center; padding: 24px 12px; color: #888; font-size: 13px;">
+                    No hay alertas pendientes en este momento.
+                </div>
+            `;
+        } else {
+            listaDropdown.innerHTML = alertas.map(a => construirTarjetaAlertaHTML(a, 'dropdown')).join('');
+        }
+    }
+}
+
+function renderizarAlertasEnResumenes() {
+    const contenedor = document.getElementById('listaAlertasResumenes');
+    const subtitulo = document.getElementById('subtituloAlertasResumenes');
+    if (!contenedor) return;
+
+    const { total, altas, medias, bajas, alertas } = estadoAlertasActivas;
+
+    if (subtitulo) {
+        if (total === 0) {
+            subtitulo.textContent = 'Todo al día: sin turnos impagos ni recordatorios pendientes';
+        } else {
+            const partes = [];
+            if (altas > 0) partes.push(`${altas} alta${altas > 1 ? 's' : ''}`);
+            if (medias > 0) partes.push(`${medias} media${medias > 1 ? 's' : ''}`);
+            if (bajas > 0) partes.push(`${bajas} baja${bajas > 1 ? 's' : ''}`);
+            subtitulo.textContent = `${total} pendiente${total > 1 ? 's' : ''} (${partes.join(' · ')})`;
+        }
+    }
+
+    if (alertas.length === 0) {
+        contenedor.innerHTML = `
+            <div style="text-align: center; padding: 22px 12px; color: #777; font-size: 13.5px; background: #fafafa; border-radius: 8px; border: 1px dashed #e2e2e2;">
+                No hay alertas activas ni turnos sin cobrar en los últimos 7 días.
+            </div>
+        `;
+        return;
+    }
+
+    contenedor.innerHTML = alertas.map(a => construirTarjetaAlertaHTML(a, 'resumenes')).join('');
+}
+
+function toggleDropdownAlertas(event) {
+    if (event) event.stopPropagation();
+    const dropdown = document.getElementById('dropdownAlertas');
+    if (!dropdown) return;
+    const abrir = !dropdown.classList.contains('abierto');
+    dropdown.classList.toggle('abierto', abrir);
+    if (abrir) {
+        cargarAlertasActivas();
+    }
+}
+
+function cerrarDropdownAlertas() {
+    const dropdown = document.getElementById('dropdownAlertas');
+    if (dropdown) dropdown.classList.remove('abierto');
+}
+
+document.addEventListener('click', (event) => {
+    const wrapper = document.getElementById('contenedorCampanaAlertas');
+    if (wrapper && !wrapper.contains(event.target)) {
+        cerrarDropdownAlertas();
+    }
+    const modalAlerta = document.getElementById('modalNuevaAlerta');
+    if (modalAlerta && event.target === modalAlerta) {
+        cerrarModalNuevaAlerta();
+    }
+});
+
+function abrirTurnoDesdeAlerta(idCompuesto) {
+    cerrarDropdownAlertas();
+    const alerta = (estadoAlertasActivas.alertas || []).find(a => a.id === idCompuesto);
+    if (!alerta || !alerta.turno) return;
+    const t = alerta.turno;
+    abrirModalDetalleTurno(
+        t.Id_Turno,
+        t.Nombre_Clienta,
+        t.Nombre_Servicio,
+        t.Precio_Base,
+        t.Estado,
+        t.Color,
+        t.Sena_Monto,
+        t.Comentario_Admin,
+        t.Nombre_Area,
+        t.Nombre_Empleada,
+        t.Id_Clienta
+    );
+}
+
+function irAAlertasEnResumenes() {
+    cerrarDropdownAlertas();
+    const menuResumenes = document.querySelector('.menu-item[data-link="/resumenes"]');
+    if (menuResumenes) menuResumenes.click();
+    setTimeout(() => {
+        const panel = document.getElementById('panelAlertasResumenes');
+        if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 180);
+}
+
+function irAConfigAlertas() {
+    cerrarDropdownAlertas();
+    const menuConfig = document.querySelector('.menu-item[data-link="/configuracion"]');
+    if (menuConfig) menuConfig.click();
+    setTimeout(() => {
+        if (typeof cambiarVistaConfig === 'function') cambiarVistaConfig('alertas');
+    }, 100);
+}
+
+// --- Modal: Crear / Editar Alerta + Combobox Clienta + Repetición ---
+let diasSemanaAlertaSeleccionados = [];
+let comboboxClientaAlertaInicializado = false;
+
+function inicializarComboboxClientaAlerta() {
+    if (comboboxClientaAlertaInicializado) return;
+    const inputBuscar = document.getElementById('inputBuscarClientaAlerta');
+    const inputOculto = document.getElementById('selectClientaAlerta');
+    const dropdown = document.getElementById('dropdownClientasAlerta');
+    const btnLimpiar = document.getElementById('btnLimpiarClientaAlerta');
+    if (!inputBuscar || !inputOculto || !dropdown) return;
+
+    comboboxClientaAlertaInicializado = true;
+    let indiceResaltado = -1;
+    let itemsFiltrados = [];
+
+    function obtenerIniciales(nombre, apellido) {
+        const n = (nombre || '').trim().charAt(0).toUpperCase();
+        const a = (apellido || '').trim().charAt(0).toUpperCase();
+        return (n + a) || 'C';
+    }
+
+    function resaltar(texto, q) {
+        if (!q) return escaparHtmlAlerta(texto);
+        const seguro = escaparHtmlAlerta(texto);
+        const regex = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+        return seguro.replace(regex, '<mark style="background: #fef08a; color: inherit; padding: 0 1px; border-radius: 2px;">$1</mark>');
+    }
+
+    function seleccionar(c) {
+        const nombreCompleto = `${c.Nombre || ''} ${c.Apellido || ''}`.trim();
+        inputBuscar.value = nombreCompleto;
+        inputOculto.value = c.Id_Clienta;
+        dropdown.style.display = 'none';
+        indiceResaltado = -1;
+        if (btnLimpiar) btnLimpiar.style.display = 'flex';
+    }
+
+    function actualizarResaltado() {
+        const itemsDOM = dropdown.querySelectorAll('.item-dropdown-clienta');
+        itemsDOM.forEach((el, idx) => {
+            if (idx === indiceResaltado) {
+                el.classList.add('highlighted');
+                el.scrollIntoView({ block: 'nearest' });
+            } else {
+                el.classList.remove('highlighted');
+            }
+        });
+    }
+
+    function renderizar(filtro = '') {
+        const query = (filtro || '').trim().toLowerCase();
+        dropdown.innerHTML = '';
+        indiceResaltado = -1;
+
+        if (!Array.isArray(listaGlobalClientas) || listaGlobalClientas.length === 0) {
+            dropdown.innerHTML = `<div style="padding: 16px; text-align: center; color: #888; font-size: 13px;">No hay clientas cargadas aún.</div>`;
+            dropdown.style.display = 'block';
+            return;
+        }
+
+        itemsFiltrados = query
+            ? listaGlobalClientas.filter(c => {
+                const nom = `${c.Nombre || ''} ${c.Apellido || ''}`.toLowerCase();
+                const tel = (c.Telefono || '').toLowerCase();
+                return nom.includes(query) || tel.includes(query);
+            })
+            : [...listaGlobalClientas];
+
+        if (itemsFiltrados.length === 0) {
+            dropdown.innerHTML = `<div style="padding: 16px; text-align: center; color: #64748b; font-size: 13px;">No encontramos clientas con "<strong>${escaparHtmlAlerta(filtro)}</strong>"</div>`;
+            dropdown.style.display = 'block';
+            return;
+        }
+
+        const idSel = inputOculto.value;
+        itemsFiltrados.slice(0, 50).forEach((c, idx) => {
+            const item = document.createElement('div');
+            item.className = 'item-dropdown-clienta';
+            item.dataset.index = idx;
+
+            const esSel = idSel && String(c.Id_Clienta) === String(idSel);
+            const nombreCompleto = `${c.Nombre || ''} ${c.Apellido || ''}`.trim();
+            const iniciales = obtenerIniciales(c.Nombre, c.Apellido);
+            const nombreHTML = resaltar(nombreCompleto, query);
+            const telHTML = c.Telefono ? resaltar(c.Telefono, query) : '';
+
+            item.innerHTML = `
+                <div class="avatar-mini-clienta">${escaparHtmlAlerta(iniciales)}</div>
+                <div class="info-dropdown-clienta">
+                    <div class="nombre-dropdown-clienta">${nombreHTML}</div>
+                    ${telHTML ? `<div class="tel-dropdown-clienta">${telHTML}</div>` : ''}
+                </div>
+                ${esSel ? '<span style="color: var(--mostaza); font-weight: bold; font-size: 14px;">✓</span>' : ''}
+            `;
+
+            item.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                seleccionar(c);
+            });
+            item.addEventListener('mouseenter', () => {
+                indiceResaltado = idx;
+                actualizarResaltado();
+            });
+            dropdown.appendChild(item);
+        });
+
+        dropdown.style.display = 'block';
+    }
+
+    inputBuscar.addEventListener('focus', () => renderizar(inputBuscar.value));
+    inputBuscar.addEventListener('input', () => {
+        inputOculto.value = '';
+        if (btnLimpiar) btnLimpiar.style.display = inputBuscar.value ? 'flex' : 'none';
+        renderizar(inputBuscar.value);
+    });
+
+    inputBuscar.addEventListener('keydown', (e) => {
+        if (dropdown.style.display !== 'block') return;
+        const maxIdx = Math.min(itemsFiltrados.length, 50) - 1;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            indiceResaltado = indiceResaltado < maxIdx ? indiceResaltado + 1 : 0;
+            actualizarResaltado();
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            indiceResaltado = indiceResaltado > 0 ? indiceResaltado - 1 : maxIdx;
+            actualizarResaltado();
+        } else if (e.key === 'Enter') {
+            if (indiceResaltado >= 0 && itemsFiltrados[indiceResaltado]) {
+                e.preventDefault();
+                seleccionar(itemsFiltrados[indiceResaltado]);
+            }
+        } else if (e.key === 'Escape') {
+            dropdown.style.display = 'none';
+        }
+    });
+
+    if (btnLimpiar) {
+        btnLimpiar.addEventListener('click', () => {
+            limpiarClientaAlerta();
+            inputBuscar.focus();
+            renderizar('');
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        const contenedor = inputBuscar.closest('.combobox-clienta-container');
+        if (contenedor && !contenedor.contains(e.target)) {
+            dropdown.style.display = 'none';
+        }
+    });
+}
+
+function limpiarClientaAlerta() {
+    const inputBuscar = document.getElementById('inputBuscarClientaAlerta');
+    const inputOculto = document.getElementById('selectClientaAlerta');
+    const btnLimpiar = document.getElementById('btnLimpiarClientaAlerta');
+    const dropdown = document.getElementById('dropdownClientasAlerta');
+    if (inputBuscar) inputBuscar.value = '';
+    if (inputOculto) inputOculto.value = '';
+    if (btnLimpiar) btnLimpiar.style.display = 'none';
+    if (dropdown) dropdown.style.display = 'none';
+}
+
+function establecerClientaEnModalAlerta(idClienta) {
+    limpiarClientaAlerta();
+    if (!idClienta) return;
+    const clienta = (listaGlobalClientas || []).find(c => String(c.Id_Clienta) === String(idClienta));
+    const inputBuscar = document.getElementById('inputBuscarClientaAlerta');
+    const inputOculto = document.getElementById('selectClientaAlerta');
+    const btnLimpiar = document.getElementById('btnLimpiarClientaAlerta');
+    if (inputOculto) inputOculto.value = idClienta;
+    if (inputBuscar && clienta) {
+        inputBuscar.value = `${clienta.Nombre || ''} ${clienta.Apellido || ''}`.trim();
+    }
+    if (btnLimpiar && clienta) btnLimpiar.style.display = 'flex';
+}
+
+function seleccionarTipoAlerta(tipo) {
+    const tipoFinal = tipo === 'Fecha' ? 'Fecha' : 'Clienta';
+    const inputTipo = document.getElementById('tipoAlertaSeleccionado');
+    if (inputTipo) inputTipo.value = tipoFinal;
+
+    const pillClienta = document.getElementById('pillAlertaClienta');
+    const pillFecha = document.getElementById('pillAlertaFecha');
+    const grupoClienta = document.getElementById('grupoAlertaClienta');
+    const grupoFecha = document.getElementById('grupoAlertaFecha');
+    const formCampos = document.getElementById('formCamposAlerta');
+    const inputTitulo = document.getElementById('tituloAlertaInput');
+
+    if (pillClienta) pillClienta.classList.toggle('activo', tipoFinal === 'Clienta');
+    if (pillFecha) pillFecha.classList.toggle('activo', tipoFinal === 'Fecha');
+    if (grupoClienta) grupoClienta.style.display = tipoFinal === 'Clienta' ? 'block' : 'none';
+    if (grupoFecha) grupoFecha.style.display = tipoFinal === 'Fecha' ? 'block' : 'none';
+    if (formCampos) {
+        formCampos.classList.toggle('modo-clienta', tipoFinal === 'Clienta');
+        formCampos.classList.toggle('modo-fecha', tipoFinal === 'Fecha');
+    }
+    if (inputTitulo) {
+        inputTitulo.placeholder = tipoFinal === 'Clienta'
+            ? 'Ej. Le quedan $3.000 a favor'
+            : 'Ej. Pagar alquiler del local';
+    }
+    if (tipoFinal === 'Fecha') {
+        actualizarResumenRepeticionAlerta();
+    }
+}
+
+function renderizarBotonesDiasSemanaAlerta() {
+    document.querySelectorAll('#contenedorDiasSemanaAlerta .btn-dia-semana').forEach(btn => {
+        const dia = parseInt(btn.dataset.dia, 10);
+        btn.classList.toggle('activo', diasSemanaAlertaSeleccionados.includes(dia));
+    });
+}
+
+function toggleDiaSemanaAlerta(dia) {
+    const idx = diasSemanaAlertaSeleccionados.indexOf(dia);
+    if (idx >= 0) {
+        // Evitar dejar 0 días seleccionados
+        if (diasSemanaAlertaSeleccionados.length === 1) return;
+        diasSemanaAlertaSeleccionados.splice(idx, 1);
+    } else {
+        diasSemanaAlertaSeleccionados.push(dia);
+    }
+    renderizarBotonesDiasSemanaAlerta();
+    actualizarResumenRepeticionAlerta();
+}
+
+function alCambiarFechaAlerta() {
+    const rep = document.getElementById('repeticionAlertaSelect')?.value || 'Ninguna';
+    if (rep === 'Semanal' && diasSemanaAlertaSeleccionados.length <= 1) {
+        const fechaVal = document.getElementById('fechaDisparoAlertaInput')?.value;
+        if (fechaVal) {
+            const d = new Date(fechaVal);
+            if (!isNaN(d.getTime())) {
+                diasSemanaAlertaSeleccionados = [d.getDay()];
+                renderizarBotonesDiasSemanaAlerta();
+            }
+        }
+    }
+    actualizarResumenRepeticionAlerta();
+}
+
+function cambiarRepeticionAlerta() {
+    const rep = document.getElementById('repeticionAlertaSelect')?.value || 'Ninguna';
+    const contenedorDias = document.getElementById('contenedorDiasSemanaAlerta');
+    if (contenedorDias) {
+        contenedorDias.style.display = rep === 'Semanal' ? 'block' : 'none';
+    }
+    if (rep === 'Semanal' && diasSemanaAlertaSeleccionados.length === 0) {
+        const fechaVal = document.getElementById('fechaDisparoAlertaInput')?.value;
+        const d = fechaVal ? new Date(fechaVal) : new Date();
+        diasSemanaAlertaSeleccionados = [!isNaN(d.getTime()) ? d.getDay() : new Date().getDay()];
+    }
+    renderizarBotonesDiasSemanaAlerta();
+    actualizarResumenRepeticionAlerta();
+}
+
+function actualizarResumenRepeticionAlerta() {
+    const resumenEl = document.getElementById('resumenRepeticionAlerta');
+    if (!resumenEl) return;
+
+    const rep = document.getElementById('repeticionAlertaSelect')?.value || 'Ninguna';
+    if (rep === 'Ninguna') {
+        resumenEl.style.display = 'none';
+        resumenEl.textContent = '';
+        return;
+    }
+
+    const fechaVal = document.getElementById('fechaDisparoAlertaInput')?.value;
+    const d = fechaVal ? new Date(fechaVal) : new Date();
+    const horaTxt = !isNaN(d.getTime())
+        ? d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })
+        : '09:00';
+
+    const diasStr = rep === 'Semanal' ? diasSemanaAlertaSeleccionados.join(',') : null;
+    const etiqueta = formatearEtiquetaRepeticion(rep, diasStr, fechaVal);
+    resumenEl.textContent = `Se repetirá: ${etiqueta.toLowerCase()} a las ${horaTxt} hs (al resolverla se programa la siguiente).`;
+    resumenEl.style.display = 'block';
+}
+
+function abrirModalNuevaAlerta(opciones = {}) {
+    cerrarDropdownAlertas();
+    inicializarComboboxClientaAlerta();
+
+    const modal = document.getElementById('modalNuevaAlerta');
+    if (!modal) return;
+
+    const esEdicion = Boolean(opciones.idAlerta);
+    document.getElementById('tituloModalAlerta').textContent = esEdicion ? 'Editar Alerta' : 'Nueva Alerta';
+    document.getElementById('btnGuardarAlerta').textContent = esEdicion ? 'Guardar Cambios' : 'Guardar Alerta';
+    document.getElementById('idAlertaEditOculto').value = opciones.idAlerta || '';
+
+    establecerClientaEnModalAlerta(opciones.idClienta || '');
+
+    const fechaInicial = formatearFechaInputLocal(opciones.fechaDisparo || new Date());
+    document.getElementById('fechaDisparoAlertaInput').value = fechaInicial;
+
+    const repInicial = opciones.repeticion || 'Ninguna';
+    document.getElementById('repeticionAlertaSelect').value = repInicial;
+
+    if (opciones.diasSemana) {
+        diasSemanaAlertaSeleccionados = String(opciones.diasSemana)
+            .split(',')
+            .map(x => parseInt(x.trim(), 10))
+            .filter(n => !isNaN(n) && n >= 0 && n <= 6);
+    } else {
+        const dInit = new Date(fechaInicial);
+        diasSemanaAlertaSeleccionados = [!isNaN(dInit.getTime()) ? dInit.getDay() : new Date().getDay()];
+    }
+
+    document.getElementById('prioridadAlertaSelect').value = opciones.prioridad || 'Media';
+    document.getElementById('tituloAlertaInput').value = opciones.titulo || '';
+    document.getElementById('descripcionAlertaInput').value = opciones.descripcion || '';
+
+    const tipoInicial = opciones.tipo || 'Clienta';
+    seleccionarTipoAlerta(tipoInicial);
+    cambiarRepeticionAlerta();
+
+    modal.classList.add('active');
+}
+
+function cerrarModalNuevaAlerta() {
+    const modal = document.getElementById('modalNuevaAlerta');
+    if (modal) modal.classList.remove('active');
+    const dropdown = document.getElementById('dropdownClientasAlerta');
+    if (dropdown) dropdown.style.display = 'none';
+}
+
+function abrirModalAlertaDesdePerfil() {
+    const idClienta = document.getElementById('idClientaPerfilOculto')?.value;
+    abrirModalNuevaAlerta({ tipo: 'Clienta', idClienta: idClienta || '' });
+}
+
+function abrirModalAlertaDesdeTurno() {
+    const idClienta = document.getElementById('idClientaCobroOculto')?.value;
+    abrirModalNuevaAlerta({ tipo: 'Clienta', idClienta: idClienta || '' });
+}
+
+async function guardarAlertaManual() {
+    const idEdit = document.getElementById('idAlertaEditOculto')?.value;
+    const tipo = document.getElementById('tipoAlertaSeleccionado')?.value || 'Clienta';
+    const idClienta = document.getElementById('selectClientaAlerta')?.value || '';
+    const fechaDisparo = document.getElementById('fechaDisparoAlertaInput')?.value || '';
+    const repeticion = tipo === 'Fecha'
+        ? (document.getElementById('repeticionAlertaSelect')?.value || 'Ninguna')
+        : 'Ninguna';
+    const diasSemana = (tipo === 'Fecha' && repeticion === 'Semanal')
+        ? diasSemanaAlertaSeleccionados.join(',')
+        : null;
+    const prioridad = document.getElementById('prioridadAlertaSelect')?.value || 'Media';
+    const titulo = document.getElementById('tituloAlertaInput')?.value.trim() || '';
+    const descripcion = document.getElementById('descripcionAlertaInput')?.value.trim() || '';
+
+    if (!titulo) {
+        mostrarNotificacion('Escribí un título o mensaje para la alerta.', 'warning');
+        return;
+    }
+    if (tipo === 'Clienta' && !idClienta) {
+        mostrarNotificacion('Seleccioná una clienta de la lista para asociar esta alerta.', 'warning');
+        return;
+    }
+
+    const btn = document.getElementById('btnGuardarAlerta');
+    if (btn) btn.disabled = true;
+
+    try {
+        const url = idEdit ? `/api/alertas/${idEdit}` : '/api/alertas';
+        const method = idEdit ? 'PUT' : 'POST';
+
+        const res = await fetch(url, {
+            method,
+            headers: obtenerHeadersAlertas(true),
+            body: JSON.stringify({
+                Tipo: tipo,
+                Id_Clienta: tipo === 'Clienta' ? parseInt(idClienta, 10) : null,
+                Titulo: titulo,
+                Descripcion: descripcion,
+                Prioridad: prioridad,
+                Fecha_Disparo: tipo === 'Fecha' ? fechaDisparo : null,
+                Repeticion: repeticion,
+                Dias_Semana: diasSemana
+            })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            mostrarNotificacion(data.error || 'No se pudo guardar la alerta.', 'error');
+            return;
+        }
+
+        mostrarNotificacion(idEdit ? 'Alerta actualizada.' : 'Alerta creada con éxito.', 'success');
+        cerrarModalNuevaAlerta();
+        await refrescarTodasLasVistasAlertas(tipo === 'Clienta' ? idClienta : null);
+    } catch (error) {
+        console.error('Error guardando alerta:', error);
+        mostrarNotificacion('Error de conexión al guardar la alerta.', 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function resolverAlertaManual(idAlerta) {
+    try {
+        const res = await fetch(`/api/alertas/${idAlerta}/resolver`, {
+            method: 'PUT',
+            headers: obtenerHeadersAlertas(true),
+            body: JSON.stringify({})
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            mostrarNotificacion(data.error || 'No se pudo resolver la alerta.', 'error');
+            return;
+        }
+        mostrarNotificacion(data.message || 'Alerta marcada como resuelta.', 'success');
+        await refrescarTodasLasVistasAlertas();
+    } catch (error) {
+        console.error('Error resolviendo alerta:', error);
+        mostrarNotificacion('Error de conexión al resolver la alerta.', 'error');
+    }
+}
+
+async function reactivarAlertaManual(idAlerta) {
+    try {
+        const res = await fetch(`/api/alertas/${idAlerta}/reactivar`, {
+            method: 'PUT',
+            headers: obtenerHeadersAlertas()
+        });
+        if (!res.ok) {
+            mostrarNotificacion('No se pudo reactivar la alerta.', 'error');
+            return;
+        }
+        mostrarNotificacion('Alerta reactivada.', 'success');
+        await refrescarTodasLasVistasAlertas();
+    } catch (error) {
+        console.error('Error reactivando alerta:', error);
+    }
+}
+
+async function eliminarAlertaManual(idAlerta) {
+    const confirma = await pedirConfirmacion('¿Deseás eliminar esta alerta definitivamente?');
+    if (!confirma) return;
+
+    try {
+        const res = await fetch(`/api/alertas/${idAlerta}`, {
+            method: 'DELETE',
+            headers: obtenerHeadersAlertas()
+        });
+        if (!res.ok) {
+            mostrarNotificacion('No se pudo eliminar la alerta.', 'error');
+            return;
+        }
+        mostrarNotificacion('Alerta eliminada.', 'success');
+        await refrescarTodasLasVistasAlertas();
+    } catch (error) {
+        console.error('Error eliminando alerta:', error);
+    }
+}
+
+async function refrescarTodasLasVistasAlertas(idClientaModificada = null) {
+    await cargarAlertasActivas();
+
+    const vistaConfig = document.getElementById('vistaConfigAlertas');
+    if (vistaConfig && vistaConfig.style.display !== 'none') {
+        await cargarTablaConfigAlertas();
+    }
+
+    const modalPerfil = document.getElementById('modalPerfilClienta');
+    const idPerfil = document.getElementById('idClientaPerfilOculto')?.value;
+    if (modalPerfil && modalPerfil.classList.contains('active') && idPerfil) {
+        await cargarAlertasEnPerfilClienta(idPerfil);
+    }
+
+    const modalDetalle = document.getElementById('modalDetalleTurno');
+    const idTurnoDetalle = document.getElementById('idTurnoCobroOculto')?.value;
+    const idClientaDetalle = document.getElementById('idClientaCobroOculto')?.value;
+    if (modalDetalle && modalDetalle.classList.contains('active') && (idClientaDetalle || idTurnoDetalle)) {
+        await cargarAlertasClientaEnDetalleTurno(idTurnoDetalle, idClientaDetalle);
+    }
+
+    const idClientaNuevoTurno = document.getElementById('selectClientaTurno')?.value;
+    if (idClientaNuevoTurno && (!idClientaModificada || String(idClientaModificada) === String(idClientaNuevoTurno))) {
+        await cargarAlertasClientaEnNuevoTurno(idClientaNuevoTurno);
+    }
+}
+
+// --- Configuración -> Pestaña Alertas ---
+async function cargarTablaConfigAlertas() {
+    const tbody = document.getElementById('tablaConfigAlertasBody');
+    if (!tbody) return;
+
+    const estado = document.getElementById('filtroEstadoConfigAlertas')?.value || 'activas';
+    const tipo = document.getElementById('filtroTipoConfigAlertas')?.value || 'todos';
+
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--texto-claro);">Cargando alertas...</td></tr>';
+
+    try {
+        const params = new URLSearchParams({ estado, tipo });
+        const res = await fetch(`/api/alertas/todas?${params.toString()}`, {
+            headers: obtenerHeadersAlertas()
+        });
+        if (!res.ok) throw new Error('Error al cargar alertas');
+        const lista = await res.json();
+        listaTodasAlertasCache = Array.isArray(lista) ? lista : [];
+
+        if (listaTodasAlertasCache.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:24px; color:#888;">No hay alertas registradas para este filtro.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = listaTodasAlertasCache.map(a => {
+            const etiquetaRep = a.Tipo === 'Fecha'
+                ? formatearEtiquetaRepeticion(a.Repeticion, a.Dias_Semana, a.Fecha_Disparo)
+                : '';
+
+            const destinoHTML = a.Tipo === 'Clienta'
+                ? `<div style="font-weight: 600; color: #333;">${escaparHtmlAlerta(a.Nombre_Clienta || 'Clienta')}</div><div style="font-size: 11.5px; color: #777;">Próximo turno</div>`
+                : `<div style="font-weight: 600; color: #333;">Por Fecha</div>
+                   <div style="font-size: 11.5px; color: #777;">${escaparHtmlAlerta(formatearFechaCortaAlerta(a.Fecha_Disparo || a.Fecha_Creacion))}</div>
+                   ${etiquetaRep ? `<div style="margin-top: 3px;"><span class="alerta-badge-repeticion">${escaparHtmlAlerta(etiquetaRep)}</span></div>` : ''}`;
+
+            const colorEstado = a.Estado === 'Resuelta'
+                ? 'background: #e9ecef; color: #555;'
+                : (a.Situacion === 'Programada' ? 'background: #e0f2fe; color: #075985;' : 'background: #fef3c7; color: #92400e;');
+
+            return `
+                <tr style="border-bottom: 1px solid #f0f0f0;">
+                    <td style="padding: 12px 14px;">
+                        <span class="alerta-badge-prioridad ${escaparHtmlAlerta(a.Prioridad)}">${escaparHtmlAlerta(a.Prioridad)}</span>
+                    </td>
+                    <td style="padding: 12px 14px;">${destinoHTML}</td>
+                    <td style="padding: 12px 14px;">
+                        <div style="font-weight: 600; color: #2c2c2c;">${escaparHtmlAlerta(a.Titulo)}</div>
+                        ${a.Descripcion ? `<div style="font-size: 12px; color: #666; margin-top: 2px;">${escaparHtmlAlerta(a.Descripcion)}</div>` : ''}
+                    </td>
+                    <td style="padding: 12px 14px;">
+                        <span style="display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; ${colorEstado}">
+                            ${escaparHtmlAlerta(a.Situacion || a.Estado)}
+                        </span>
+                    </td>
+                    <td style="padding: 12px 14px; text-align: center; white-space: nowrap;">
+                        ${a.Estado === 'Activa'
+                            ? `<button type="button" onclick="resolverAlertaManual(${a.Id_Alerta})" style="background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; padding: 5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; margin-right: 4px;">Resolver</button>`
+                            : `<button type="button" onclick="reactivarAlertaManual(${a.Id_Alerta})" style="background: #f8f9fa; color: #444; border: 1px solid #ccc; padding: 5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; margin-right: 4px;">Reactivar</button>`
+                        }
+                        <button type="button" onclick="editarAlertaDesdeTabla(${a.Id_Alerta})" style="background: #f0f8ff; color: #17a2b8; border: 1px solid #b8daff; padding: 5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; margin-right: 4px;">Editar</button>
+                        <button type="button" onclick="eliminarAlertaManual(${a.Id_Alerta})" style="background: #fff5f5; color: #dc3545; border: 1px solid #f5c6cb; padding: 5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer;">Eliminar</button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    } catch (error) {
+        console.error('Error cargando tabla de alertas:', error);
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#dc3545;">Error al cargar alertas.</td></tr>';
+    }
+}
+
+function editarAlertaDesdeTabla(idAlerta) {
+    const a = listaTodasAlertasCache.find(x => Number(x.Id_Alerta) === Number(idAlerta));
+    if (!a) return;
+    abrirModalNuevaAlerta({
+        idAlerta: a.Id_Alerta,
+        tipo: a.Tipo,
+        idClienta: a.Id_Clienta,
+        titulo: a.Titulo,
+        descripcion: a.Descripcion || '',
+        prioridad: a.Prioridad || 'Media',
+        fechaDisparo: a.Fecha_Disparo,
+        repeticion: a.Repeticion || 'Ninguna',
+        diasSemana: a.Dias_Semana || ''
+    });
+}
+
+// --- Alertas contextuales de Clienta (Nuevo Turno, Detalle/Cobro, Perfil) ---
+function limpiarBannerAlertasNuevoTurno() {
+    const banner = document.getElementById('bannerAlertasNuevoTurno');
+    if (banner) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+    }
+}
+
+async function cargarAlertasClientaEnNuevoTurno(idClienta) {
+    if (localStorage.getItem('emme_rol') === 'Empleada' || !idClienta) {
+        limpiarBannerAlertasNuevoTurno();
+        return;
+    }
+    const banner = document.getElementById('bannerAlertasNuevoTurno');
+    if (!banner) return;
+
+    try {
+        const res = await fetch(`/api/clientas/${idClienta}/alertas`, { headers: obtenerHeadersAlertas() });
+        if (!res.ok) return;
+        const alertas = await res.json();
+        if (!Array.isArray(alertas) || alertas.length === 0) {
+            limpiarBannerAlertasNuevoTurno();
+            return;
+        }
+        const tieneAlta = alertas.some(a => a.Prioridad === 'Alta');
+        banner.className = `banner-alertas-clienta${tieneAlta ? ' tiene-alta' : ''}`;
+        banner.innerHTML = `
+            <div style="font-size: 12px; font-weight: 700; color: ${tieneAlta ? '#b91c1c' : '#856404'}; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.3px;">
+                Avisos activos para esta clienta (${alertas.length})
+            </div>
+            ${alertas.map(a => `
+                <div style="font-size: 13px; color: #2c2c2c; margin-bottom: 4px; display: flex; align-items: baseline; gap: 6px;">
+                    <span class="alerta-badge-prioridad ${escaparHtmlAlerta(a.Prioridad)}">${escaparHtmlAlerta(a.Prioridad)}</span>
+                    <span><strong>${escaparHtmlAlerta(a.Titulo)}</strong>${a.Descripcion ? ` — ${escaparHtmlAlerta(a.Descripcion)}` : ''}</span>
+                </div>
+            `).join('')}
+        `;
+        banner.style.display = 'block';
+    } catch (error) {
+        console.error('Error cargando alertas de clienta en nuevo turno:', error);
+    }
+}
+
+async function cargarAlertasClientaEnDetalleTurno(idTurno, idClienta) {
+    const banner = document.getElementById('bannerAlertasDetalleTurno');
+    if (!banner) return;
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+
+    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+
+    try {
+        let idFinal = idClienta;
+        if (!idFinal && idTurno) {
+            const resTurno = await fetch(`/api/turnos/${idTurno}`);
+            if (resTurno.ok) {
+                const datosTurno = await resTurno.json();
+                idFinal = datosTurno.Id_Clienta;
+                const inputId = document.getElementById('idClientaCobroOculto');
+                if (inputId && idFinal) inputId.value = idFinal;
+            }
+        }
+        if (!idFinal) return;
+
+        const res = await fetch(`/api/clientas/${idFinal}/alertas`, { headers: obtenerHeadersAlertas() });
+        if (!res.ok) return;
+        const alertas = await res.json();
+        if (!Array.isArray(alertas) || alertas.length === 0) return;
+
+        const tieneAlta = alertas.some(a => a.Prioridad === 'Alta');
+        banner.className = `banner-alertas-clienta${tieneAlta ? ' tiene-alta' : ''}`;
+        banner.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;">
+                <span style="font-size: 12.5px; font-weight: 700; color: ${tieneAlta ? '#b91c1c' : '#856404'}; text-transform: uppercase; letter-spacing: 0.3px;">
+                    Alertas activas de esta clienta (${alertas.length})
+                </span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 7px;">
+                ${alertas.map(a => `
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: rgba(255,255,255,0.8); padding: 8px 10px; border-radius: 7px; border: 1px solid rgba(0,0,0,0.06);">
+                        <div style="font-size: 13px; color: #2c2c2c;">
+                            <span class="alerta-badge-prioridad ${escaparHtmlAlerta(a.Prioridad)}" style="margin-right: 5px;">${escaparHtmlAlerta(a.Prioridad)}</span>
+                            <strong>${escaparHtmlAlerta(a.Titulo)}</strong>
+                            ${a.Descripcion ? `<div style="font-size: 12px; color: #555; margin-top: 2px;">${escaparHtmlAlerta(a.Descripcion)}</div>` : ''}
+                        </div>
+                        <button type="button" class="alerta-btn-accion resolver" onclick="resolverAlertaManual(${a.Id_Alerta})">
+                            Marcar resuelta
+                        </button>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+        banner.style.display = 'block';
+    } catch (error) {
+        console.error('Error cargando alertas de clienta en detalle del turno:', error);
+    }
+}
+
+async function cargarAlertasEnPerfilClienta(idClienta) {
+    const seccion = document.getElementById('seccionAlertasPerfilClienta');
+    const lista = document.getElementById('listaAlertasPerfilClienta');
+    if (!seccion || !lista) return;
+
+    if (localStorage.getItem('emme_rol') === 'Empleada') {
+        seccion.style.display = 'none';
+        return;
+    }
+    seccion.style.display = 'block';
+    lista.innerHTML = '<span style="font-size: 12.5px; color: #888;">Consultando alertas...</span>';
+
+    try {
+        const res = await fetch(`/api/clientas/${idClienta}/alertas`, { headers: obtenerHeadersAlertas() });
+        if (!res.ok) throw new Error('Error consultando alertas');
+        const alertas = await res.json();
+
+        if (!Array.isArray(alertas) || alertas.length === 0) {
+            lista.innerHTML = '<span style="font-size: 12.5px; color: #888;">Sin alertas pendientes para el próximo turno de esta clienta.</span>';
+            return;
+        }
+
+        lista.innerHTML = alertas.map(a => `
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff; padding: 8px 10px; border-radius: 8px; border: 1px solid #ececec;">
+                <div style="font-size: 13px; color: #2c2c2c;">
+                    <span class="alerta-badge-prioridad ${escaparHtmlAlerta(a.Prioridad)}" style="margin-right: 5px;">${escaparHtmlAlerta(a.Prioridad)}</span>
+                    <strong>${escaparHtmlAlerta(a.Titulo)}</strong>
+                    ${a.Descripcion ? `<div style="font-size: 12px; color: #666; margin-top: 2px;">${escaparHtmlAlerta(a.Descripcion)}</div>` : ''}
+                </div>
+                <button type="button" class="alerta-btn-accion resolver" onclick="resolverAlertaManual(${a.Id_Alerta})">Resolver</button>
+            </div>
+        `).join('');
+    } catch (error) {
+        console.error('Error cargando alertas en perfil de clienta:', error);
+        lista.innerHTML = '<span style="font-size: 12.5px; color: #dc3545;">No se pudieron cargar las alertas.</span>';
+    }
+}
+
+// Limpiar banner si se presiona el botón de limpiar clienta en Nuevo Turno
+document.addEventListener('DOMContentLoaded', () => {
+    const btnLimpiar = document.getElementById('btnLimpiarClienta');
+    if (btnLimpiar) {
+        btnLimpiar.addEventListener('click', () => limpiarBannerAlertasNuevoTurno());
+    }
+});
