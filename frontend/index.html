@@ -1999,7 +1999,8 @@
             <div class="modal-header">
                 <h2 id="tituloModalHistorial">Desglose del Pago</h2>
             </div>
-            <div style="max-height: 400px; overflow-y: auto; margin-bottom: 20px; border: 1px solid #eee; border-radius: 8px;">
+            <div id="resumenDetalleHistorial" style="display: none; margin-bottom: 14px;"></div>
+            <div id="contenedorTablaDetalleHistorial" style="max-height: 400px; overflow-y: auto; margin-bottom: 20px; border: 1px solid #eee; border-radius: 8px;">
                 <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
                     <thead>
                         <tr style="background-color: #f8f9fa; border-bottom: 2px solid #ddd;">
@@ -2018,6 +2019,120 @@
             </div>
             <div class="modal-footer">
                 <button class="btn-secondary" onclick="cerrarModalHistorial()">Volver</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- === MODAL: LIQUIDAR SUELDO (Por Turnos / Pago Parcial) === -->
+    <div class="modal-overlay" id="modalLiquidarSueldo">
+        <div class="modal-content" style="width: 92%; max-width: 780px;">
+            <div class="modal-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+                <h2 id="tituloModalLiquidar" style="margin: 0; display: flex; align-items: center; gap: 8px; font-size: 19px;">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--mostaza)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg>
+                    <span>Liquidar Sueldo</span>
+                </h2>
+            </div>
+
+            <div id="alertaParcialesPreviosLiq" style="display: none; background: #fdfaf2; border: 1px solid #e6c883; border-left: 4px solid var(--mostaza); border-radius: 6px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; color: #6b521e;"></div>
+
+            <!-- Pestañas de modo de liquidación -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; background: #f4f5f7; padding: 4px; border-radius: 8px;">
+                <button type="button" id="tabLiqTurnos" onclick="cambiarModoLiquidacion('turnos')" style="display: flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 12px; border: none; border-radius: 6px; font-size: 13.5px; font-weight: 600; cursor: pointer; background: #ffffff; color: #2c2c2c; box-shadow: 0 1px 3px rgba(0,0,0,0.08); transition: all 0.2s;">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+                    Por turnos / Total
+                </button>
+                <button type="button" id="tabLiqParcial" onclick="cambiarModoLiquidacion('parcial')" style="display: flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 12px; border: none; border-radius: 6px; font-size: 13.5px; font-weight: 600; cursor: pointer; background: transparent; color: #666; transition: all 0.2s;">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                    Monto específico (Pago parcial)
+                </button>
+            </div>
+
+            <!-- PANEL 1: POR TURNOS / TOTAL -->
+            <div id="panelLiqTurnos">
+                <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; background: #f8f9fa; padding: 10px 12px; border-radius: 8px; border: 1px solid #eee;">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <label for="inputFechaCorteLiq" style="font-size: 12.5px; font-weight: 600; color: #444; display: flex; align-items: center; gap: 5px; margin: 0;">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                            Seleccionar hasta fecha:
+                        </label>
+                        <input type="date" id="inputFechaCorteLiq" onchange="aplicarFiltroFechaCorteLiq()" style="padding: 5px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 13px; background: white;">
+                    </div>
+                    <button type="button" onclick="seleccionarTodosTurnosLiq(true)" style="background: none; border: 1px solid #dcdcdc; border-radius: 5px; padding: 5px 10px; font-size: 12px; font-weight: 600; color: #555; cursor: pointer; background: white;">
+                        Seleccionar todos
+                    </button>
+                </div>
+
+                <div style="max-height: 280px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px; margin-bottom: 14px;">
+                    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13.5px;">
+                        <thead>
+                            <tr style="background-color: #f8f9fa; border-bottom: 2px solid #ddd; position: sticky; top: 0;">
+                                <th style="padding: 10px 12px; width: 38px; text-align: center;">
+                                    <input type="checkbox" id="chkTodosTurnosLiq" onchange="seleccionarTodosTurnosLiq(this.checked)" checked style="cursor: pointer; width: 15px; height: 15px;">
+                                </th>
+                                <th style="padding: 10px 10px;">Fecha</th>
+                                <th style="padding: 10px 10px;">Clienta</th>
+                                <th style="padding: 10px 10px;">Servicio</th>
+                                <th style="padding: 10px 12px; text-align: right;">Comisión</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tablaTurnosLiquidarBody">
+                            <!-- JS inyecta los turnos pendientes -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Sumador en tiempo real -->
+                <div style="background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; padding: 12px 16px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #555; margin-bottom: 6px;">
+                        <span id="liqContadorTurnos">0 de 0 turnos seleccionados</span>
+                        <span>Subtotal turnos: <strong id="liqSubtotalTurnos">$0</strong></span>
+                    </div>
+                    <div id="filaParcialesDescontarLiq" style="display: none; justify-content: space-between; align-items: center; font-size: 13px; color: #856404; margin-bottom: 6px;">
+                        <span>Pagos parciales previos a descontar</span>
+                        <strong id="liqMontoParcialesDescontar">-$0</strong>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 1px dashed #dcdcdc;">
+                        <div>
+                            <span style="font-size: 14px; font-weight: 700; color: #2c2c2c;">TOTAL A LIQUIDAR AHORA:</span>
+                            <div style="font-size: 12px; color: #777; margin-top: 2px;">Quedará acumulado: <strong id="liqSaldoRestanteTurnos">$0</strong></div>
+                        </div>
+                        <span id="liqTotalPagarAhora" style="font-size: 26px; font-weight: 700; color: #28a745;">$0</span>
+                    </div>
+                    <div id="errorTurnosInsuficientesLiq" style="display: none; margin-top: 8px; font-size: 12px; color: #c62828; font-weight: 600;"></div>
+                </div>
+            </div>
+
+            <!-- PANEL 2: MONTO ESPECÍFICO (PAGO PARCIAL) -->
+            <div id="panelLiqParcial" style="display: none;">
+                <div style="background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 13.5px; color: #555; font-weight: 500;">Saldo acumulado disponible:</span>
+                    <strong id="liqParcialSaldoDisponible" style="font-size: 22px; color: #28a745;">$0</strong>
+                </div>
+
+                <div style="margin-bottom: 14px;">
+                    <label for="inputMontoLiqParcial" style="display: block; font-size: 13px; font-weight: 600; color: #333; margin-bottom: 6px;">
+                        Monto a entregar ahora ($):
+                    </label>
+                    <input type="number" id="inputMontoLiqParcial" min="1" step="100" placeholder="0" oninput="recalcularResumenLiqParcial()" style="width: 100%; padding: 10px 12px; border: 1.5px solid #dcdcdc; border-radius: 6px; font-size: 18px; font-weight: 700; color: #28a745; text-align: right; background: white;">
+                    <div id="errorMontoParcialLiq" style="display: none; margin-top: 5px; font-size: 12px; color: #c62828; font-weight: 600;"></div>
+                </div>
+
+                <div style="margin-bottom: 14px;">
+                    <label for="inputObsLiqParcial" style="display: block; font-size: 13px; font-weight: 600; color: #333; margin-bottom: 6px;">
+                        Observación / Nota (Opcional):
+                    </label>
+                    <input type="text" id="inputObsLiqParcial" maxlength="250" placeholder="Ej: Pago parcial semana hasta sábado..." style="width: 100%; padding: 9px 12px; border: 1px solid #dcdcdc; border-radius: 6px; font-size: 13.5px; background: white;">
+                </div>
+
+                <div style="background: #fdfaf2; border: 1px solid #e6c883; border-radius: 8px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;">
+                    <span id="liqParcialLabelRestante" style="font-size: 13px; color: #6b521e; font-weight: 600;">Saldo que quedará acumulado:</span>
+                    <strong id="liqParcialSaldoRestante" style="font-size: 18px; color: #6b521e;">$0</strong>
+                </div>
+            </div>
+
+            <div class="modal-footer" style="margin-top: 18px; border-top: 1px solid #eee; padding-top: 15px; gap: 10px;">
+                <button type="button" class="btn-secondary" onclick="cerrarModalLiquidarSueldo()">Cancelar</button>
+                <button type="button" class="btn-primary" id="btnConfirmarLiquidacion" onclick="confirmarLiquidacionSueldo()" style="background-color: #28a745; border: none; padding: 10px 22px; font-weight: 600;">Confirmar Liquidación</button>
             </div>
         </div>
     </div>

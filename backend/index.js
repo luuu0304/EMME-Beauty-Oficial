@@ -599,6 +599,28 @@ async function asegurarColumnasDescuentoTurno(pool) {
     }
 }
 
+let columnasLiquidacionParcialVerificadas = false;
+async function asegurarColumnasLiquidacionParcial(pool) {
+    if (columnasLiquidacionParcialVerificadas) return;
+    try {
+        await pool.request().query(`
+            IF COL_LENGTH('Liquidacion_Sueldo', 'Es_Parcial') IS NULL
+                ALTER TABLE Liquidacion_Sueldo ADD Es_Parcial BIT NOT NULL DEFAULT 0;
+            IF COL_LENGTH('Liquidacion_Sueldo', 'Parcial_Cerrada') IS NULL
+                ALTER TABLE Liquidacion_Sueldo ADD Parcial_Cerrada BIT NOT NULL DEFAULT 0;
+            IF COL_LENGTH('Liquidacion_Sueldo', 'Observacion') IS NULL
+                ALTER TABLE Liquidacion_Sueldo ADD Observacion VARCHAR(255) NULL;
+            IF COL_LENGTH('Liquidacion_Sueldo', 'Id_Liquidacion_Cierre') IS NULL
+                ALTER TABLE Liquidacion_Sueldo ADD Id_Liquidacion_Cierre INT NULL;
+            IF COL_LENGTH('Liquidacion_Sueldo', 'Monto_Parciales_Descontados') IS NULL
+                ALTER TABLE Liquidacion_Sueldo ADD Monto_Parciales_Descontados DECIMAL(12,2) NOT NULL DEFAULT 0;
+        `);
+        columnasLiquidacionParcialVerificadas = true;
+    } catch (e) {
+        console.warn("Aviso al verificar columnas de liquidación parcial:", e.message);
+    }
+}
+
 let columnaEsSenaVerificada = false;
 async function asegurarColumnaEsSenaIngreso(pool) {
     if (columnaEsSenaVerificada) return;
@@ -966,12 +988,19 @@ app.get('/api/empleadas', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         await asegurarColumnasDescuentoTurno(pool);
+        await asegurarColumnasLiquidacionParcial(pool);
         let result = await pool.request().query(`
             SELECT 
                 e.Id_Empleada, e.Nombre_Ap, e.DNI, e.Telefono,
-                ISNULL(Saldo.Saldo_Acumulado, 0) AS Saldo_Acumulado,
+                ISNULL(Saldo.Saldo_Acumulado, 0) AS Total_Turnos_Pendientes,
+                ISNULL(Parciales.Total_Parciales, 0) AS Pagos_Parciales_Pendientes,
+                CASE 
+                    WHEN (ISNULL(Saldo.Saldo_Acumulado, 0) - ISNULL(Parciales.Total_Parciales, 0)) < 0 THEN 0
+                    ELSE (ISNULL(Saldo.Saldo_Acumulado, 0) - ISNULL(Parciales.Total_Parciales, 0))
+                END AS Saldo_Acumulado,
                 UltimaLiq.Fecha AS Ultima_Fecha_Liq,
                 UltimaLiq.Monto_Total AS Ultimo_Monto_Liq,
+                ISNULL(UltimaLiq.Es_Parcial, 0) AS Ultima_Es_Parcial,
                 AreasInfo.Areas
             FROM Empleada e
             LEFT JOIN (
@@ -998,8 +1027,14 @@ app.get('/api/empleadas', async (req, res) => {
                 WHERE t.Estado = 'Pagado' AND t.Liquidado = 0
                 GROUP BY t.Id_Empleada
             ) Saldo ON e.Id_Empleada = Saldo.Id_Empleada
+            LEFT JOIN (
+                SELECT Id_Empleada, SUM(Monto_Total) AS Total_Parciales
+                FROM Liquidacion_Sueldo
+                WHERE ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+                GROUP BY Id_Empleada
+            ) Parciales ON e.Id_Empleada = Parciales.Id_Empleada
             OUTER APPLY (
-                SELECT TOP 1 Fecha, Monto_Total FROM Liquidacion_Sueldo ls
+                SELECT TOP 1 Fecha, Monto_Total, ISNULL(Es_Parcial, 0) AS Es_Parcial FROM Liquidacion_Sueldo ls
                 WHERE ls.Id_Empleada = e.Id_Empleada ORDER BY Fecha DESC
             ) UltimaLiq
             OUTER APPLY (
@@ -1232,16 +1267,99 @@ app.get('/api/empleadas/:id/sueldo-detalle', async (req, res) => {
     }
 });
 
+app.get('/api/empleadas/:id/liquidacion-preview', async (req, res) => {
+    try {
+        const { id } = req.params;
+        let pool = await sql.connect(dbConfig);
+        await asegurarColumnasDescuentoTurno(pool);
+        await asegurarColumnasLiquidacionParcial(pool);
+
+        const turnosRes = await pool.request()
+            .input('Id_Empleada', sql.Int, id)
+            .query(`
+                SELECT 
+                    t.Id_Turno, t.Fecha_Hora, c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
+                    s.Nombre AS Nombre_Servicio,
+                    (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Total_Servicio,
+                    ISNULL(t.Descuento, 0) AS Descuento,
+                    ISNULL(t.Descuento_Afecta_Comision, 0) AS Descuento_Afecta_Comision,
+                    ISNULL(ea.Porcentaje_Comision, 0.50) AS Porcentaje_Comision,
+                    t.Comision_Ajustada,
+                    t.Motivo_Ajuste_Comision,
+                    ISNULL(t.Comision_Ajustada, 
+                        ((CASE 
+                            WHEN ISNULL(t.Descuento_Afecta_Comision, 0) = 1 THEN 
+                                CASE WHEN (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) < 0 THEN 0
+                                     ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) END
+                            ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0))
+                        END) * ISNULL(ea.Porcentaje_Comision, 0.50))
+                    ) AS A_Cobrar
+                FROM Turno t
+                JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
+                JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+                LEFT JOIN Area a ON s.Id_Area = a.Id_Area
+                LEFT JOIN Empleada_Area ea ON t.Id_Empleada = ea.Id_Empleada AND a.Nombre = ea.Area
+                LEFT JOIN (
+                    SELECT Id_Turno, SUM(Precio) as Total_Extras FROM Turno_Extra te
+                    JOIN Extra ex ON te.Id_Extra = ex.Id_Extra GROUP BY Id_Turno
+                ) Extras ON t.Id_Turno = Extras.Id_Turno
+                WHERE t.Id_Empleada = @Id_Empleada AND t.Estado = 'Pagado' AND t.Liquidado = 0
+                ORDER BY t.Fecha_Hora ASC
+            `);
+
+        const parcialesRes = await pool.request()
+            .input('Id_Empleada', sql.Int, id)
+            .query(`
+                SELECT ISNULL(SUM(Monto_Total), 0) AS Total_Parciales
+                FROM Liquidacion_Sueldo
+                WHERE Id_Empleada = @Id_Empleada AND ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+            `);
+
+        const turnos = turnosRes.recordset || [];
+        const totalTurnos = turnos.reduce((acc, t) => acc + (parseFloat(t.A_Cobrar) || 0), 0);
+        const pagosParcialesPendientes = parseFloat(parcialesRes.recordset[0]?.Total_Parciales) || 0;
+        const saldoDisponible = Math.max(0, totalTurnos - pagosParcialesPendientes);
+
+        res.json({
+            turnos,
+            totalTurnos,
+            pagosParcialesPendientes,
+            saldoDisponible
+        });
+    } catch (err) {
+        console.error("Error obteniendo preview de liquidación:", err);
+        res.status(500).json({ error: "Error interno del servidor" });
+    }
+});
+
 app.post('/api/empleadas/:id/liquidar', async (req, res) => {
     const { id } = req.params;
+    const { modo, idsTurnos, montoParcial, observacion } = req.body || {};
     try {
         let pool = await sql.connect(dbConfig);
         await asegurarColumnasDescuentoTurno(pool);
+        await asegurarColumnasLiquidacionParcial(pool);
         const transaction = new sql.Transaction(pool);
         await transaction.begin();
         try {
-            const requestCalc = new sql.Request(transaction);
-            const resultCalc = await requestCalc.input('Id_Empleada', sql.Int, id).query(`
+            const obsLimpia = (observacion && typeof observacion === 'string' && observacion.trim())
+                ? observacion.trim().substring(0, 255)
+                : null;
+
+            // Consultamos los pagos parciales abiertos (no descontados aún)
+            const resParciales = await new sql.Request(transaction)
+                .input('Id_Empleada', sql.Int, id)
+                .query(`
+                    SELECT ISNULL(SUM(Monto_Total), 0) AS Total_Parciales
+                    FROM Liquidacion_Sueldo
+                    WHERE Id_Empleada = @Id_Empleada AND ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+                `);
+            const pagosParcialesPendientes = parseFloat(resParciales.recordset[0]?.Total_Parciales) || 0;
+
+            // Consultamos el total de todos los turnos pendientes
+            const resTotalPendiente = await new sql.Request(transaction)
+                .input('Id_Empleada', sql.Int, id)
+                .query(`
                     SELECT ISNULL(SUM(
                         ISNULL(t.Comision_Ajustada, 
                             (CASE 
@@ -1251,7 +1369,7 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
                                 ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0))
                             END) * ISNULL(ea.Porcentaje_Comision, 0.50)
                         )
-                    ), 0) AS Monto_A_Pagar
+                    ), 0) AS Total_Turnos
                     FROM Turno t
                     JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
                     LEFT JOIN Area a ON s.Id_Area = a.Id_Area
@@ -1262,31 +1380,211 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
                     ) Extras ON t.Id_Turno = Extras.Id_Turno
                     WHERE t.Id_Empleada = @Id_Empleada AND t.Estado = 'Pagado' AND t.Liquidado = 0
                 `);
-            const montoTotal = resultCalc.recordset[0].Monto_A_Pagar;
-            if (montoTotal <= 0) {
-                await transaction.rollback();
-                return res.status(400).send("No hay saldo pendiente para liquidar.");
+            const totalTodosLosTurnos = parseFloat(resTotalPendiente.recordset[0]?.Total_Turnos) || 0;
+            const saldoDisponible = Math.max(0, totalTodosLosTurnos - pagosParcialesPendientes);
+
+            // MODO 1: PAGO PARCIAL POR MONTO ESPECÍFICO
+            if (modo === 'parcial') {
+                const montoNum = parseFloat(montoParcial);
+                if (isNaN(montoNum) || montoNum <= 0) {
+                    await transaction.rollback();
+                    return res.status(400).json({ error: "Ingresá un monto válido mayor a $0." });
+                }
+                if (saldoDisponible <= 0) {
+                    await transaction.rollback();
+                    return res.status(400).json({ error: "No hay saldo disponible para liquidar." });
+                }
+                if (montoNum > saldoDisponible + 0.01) {
+                    await transaction.rollback();
+                    return res.status(400).json({ error: `El monto no puede superar el saldo acumulado ($${Math.round(saldoDisponible).toLocaleString('es-AR')}).` });
+                }
+
+                // Si el monto ingresado equivale al 100% del saldo disponible, cerramos todos los turnos pendientes
+                if (Math.abs(montoNum - saldoDisponible) < 0.01) {
+                    const resultLiq = await new sql.Request(transaction)
+                        .input('Id_Empleada', sql.Int, id)
+                        .input('Monto', sql.Decimal(12, 2), saldoDisponible)
+                        .input('Observacion', sql.VarChar(255), obsLimpia)
+                        .input('ParcialesDesc', sql.Decimal(12, 2), pagosParcialesPendientes)
+                        .query(`
+                            INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                            OUTPUT INSERTED.Id_Liquidacion
+                            VALUES (@Id_Empleada, @Monto, 0, 0, @Observacion, @ParcialesDesc)
+                        `);
+                    const idLiq = resultLiq.recordset[0].Id_Liquidacion;
+
+                    await new sql.Request(transaction)
+                        .input('Id_Empleada', sql.Int, id)
+                        .input('Id_Liquidacion', sql.Int, idLiq)
+                        .query(`
+                            UPDATE Turno SET Liquidado = 1, Id_Liquidacion = @Id_Liquidacion
+                            WHERE Id_Empleada = @Id_Empleada AND Estado = 'Pagado' AND Liquidado = 0
+                        `);
+
+                    if (pagosParcialesPendientes > 0) {
+                        await new sql.Request(transaction)
+                            .input('Id_Empleada', sql.Int, id)
+                            .input('Id_Liq_Cierre', sql.Int, idLiq)
+                            .query(`
+                                UPDATE Liquidacion_Sueldo
+                                SET Parcial_Cerrada = 1, Id_Liquidacion_Cierre = @Id_Liq_Cierre
+                                WHERE Id_Empleada = @Id_Empleada AND ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+                            `);
+                    }
+
+                    await transaction.commit();
+                    return res.status(200).json({ message: "Saldo liquidado por completo con éxito." });
+                }
+
+                // Pago parcial propiamente dicho (los turnos quedan pendientes de cierre)
+                await new sql.Request(transaction)
+                    .input('Id_Empleada', sql.Int, id)
+                    .input('Monto', sql.Decimal(12, 2), montoNum)
+                    .input('Observacion', sql.VarChar(255), obsLimpia)
+                    .query(`
+                        INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                        VALUES (@Id_Empleada, @Monto, 1, 0, @Observacion, 0)
+                    `);
+
+                await transaction.commit();
+                return res.status(200).json({ message: "Pago parcial registrado con éxito." });
             }
 
-            const requestLiq = new sql.Request(transaction);
-            const resultLiq = await requestLiq
+            // MODO 2: LIQUIDACIÓN POR SELECCIÓN DE TURNOS
+            if (modo === 'turnos') {
+                const idsLimpios = Array.isArray(idsTurnos)
+                    ? [...new Set(idsTurnos.map(x => parseInt(x, 10)).filter(n => Number.isInteger(n) && n > 0))]
+                    : [];
+
+                if (idsLimpios.length === 0) {
+                    await transaction.rollback();
+                    return res.status(400).json({ error: "Seleccioná al menos un turno para liquidar." });
+                }
+
+                const reqTurnosSel = new sql.Request(transaction).input('Id_Empleada', sql.Int, id);
+                const placeholders = idsLimpios.map((tid, idx) => {
+                    reqTurnosSel.input(`T${idx}`, sql.Int, tid);
+                    return `@T${idx}`;
+                }).join(', ');
+
+                const resTurnosSel = await reqTurnosSel.query(`
+                    SELECT ISNULL(SUM(
+                        ISNULL(t.Comision_Ajustada, 
+                            (CASE 
+                                WHEN ISNULL(t.Descuento_Afecta_Comision, 0) = 1 THEN 
+                                    CASE WHEN (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) < 0 THEN 0
+                                         ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) END
+                                ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0))
+                            END) * ISNULL(ea.Porcentaje_Comision, 0.50)
+                        )
+                    ), 0) AS Monto_Seleccionado,
+                    COUNT(t.Id_Turno) AS Cantidad_Valida
+                    FROM Turno t
+                    JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+                    LEFT JOIN Area a ON s.Id_Area = a.Id_Area
+                    LEFT JOIN Empleada_Area ea ON t.Id_Empleada = ea.Id_Empleada AND a.Nombre = ea.Area
+                    LEFT JOIN (
+                        SELECT Id_Turno, SUM(Precio) as Total_Extras FROM Turno_Extra te
+                        JOIN Extra ex ON te.Id_Extra = ex.Id_Extra GROUP BY Id_Turno
+                    ) Extras ON t.Id_Turno = Extras.Id_Turno
+                    WHERE t.Id_Empleada = @Id_Empleada AND t.Estado = 'Pagado' AND t.Liquidado = 0
+                      AND t.Id_Turno IN (${placeholders})
+                `);
+
+                const montoSeleccionado = parseFloat(resTurnosSel.recordset[0]?.Monto_Seleccionado) || 0;
+                const cantidadValida = parseInt(resTurnosSel.recordset[0]?.Cantidad_Valida, 10) || 0;
+
+                if (cantidadValida === 0) {
+                    await transaction.rollback();
+                    return res.status(400).json({ error: "Los turnos seleccionados ya fueron liquidados o no son válidos." });
+                }
+
+                if (montoSeleccionado + 0.01 < pagosParcialesPendientes) {
+                    await transaction.rollback();
+                    return res.status(400).json({
+                        error: `Los turnos seleccionados ($${Math.round(montoSeleccionado).toLocaleString('es-AR')}) deben cubrir al menos los pagos parciales previos ($${Math.round(pagosParcialesPendientes).toLocaleString('es-AR')}).`
+                    });
+                }
+
+                const montoNeto = Math.max(0, montoSeleccionado - pagosParcialesPendientes);
+
+                const resultLiq = await new sql.Request(transaction)
+                    .input('Id_Empleada', sql.Int, id)
+                    .input('Monto', sql.Decimal(12, 2), montoNeto)
+                    .input('Observacion', sql.VarChar(255), obsLimpia)
+                    .input('ParcialesDesc', sql.Decimal(12, 2), pagosParcialesPendientes)
+                    .query(`
+                        INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                        OUTPUT INSERTED.Id_Liquidacion
+                        VALUES (@Id_Empleada, @Monto, 0, 0, @Observacion, @ParcialesDesc)
+                    `);
+                const idLiquidacionGenerada = resultLiq.recordset[0].Id_Liquidacion;
+
+                const reqUpd = new sql.Request(transaction)
+                    .input('Id_Empleada', sql.Int, id)
+                    .input('Id_Liquidacion', sql.Int, idLiquidacionGenerada);
+                const updPlaceholders = idsLimpios.map((tid, idx) => {
+                    reqUpd.input(`U${idx}`, sql.Int, tid);
+                    return `@U${idx}`;
+                }).join(', ');
+
+                await reqUpd.query(`
+                    UPDATE Turno SET Liquidado = 1, Id_Liquidacion = @Id_Liquidacion
+                    WHERE Id_Empleada = @Id_Empleada AND Estado = 'Pagado' AND Liquidado = 0
+                      AND Id_Turno IN (${updPlaceholders})
+                `);
+
+                if (pagosParcialesPendientes > 0) {
+                    await new sql.Request(transaction)
+                        .input('Id_Empleada', sql.Int, id)
+                        .input('Id_Liq_Cierre', sql.Int, idLiquidacionGenerada)
+                        .query(`
+                            UPDATE Liquidacion_Sueldo
+                            SET Parcial_Cerrada = 1, Id_Liquidacion_Cierre = @Id_Liq_Cierre
+                            WHERE Id_Empleada = @Id_Empleada AND ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+                        `);
+                }
+
+                await transaction.commit();
+                return res.status(200).json({ message: "Liquidación registrada con éxito." });
+            }
+
+            // FALLBACK: LIQUIDAR TODO (comportamiento clásico)
+            if (saldoDisponible <= 0 && totalTodosLosTurnos <= 0) {
+                await transaction.rollback();
+                return res.status(400).json({ error: "No hay saldo pendiente para liquidar." });
+            }
+
+            const resultLiq = await new sql.Request(transaction)
                 .input('Id_Empleada', sql.Int, id)
-                .input('Monto', sql.Decimal(12, 2), montoTotal)
+                .input('Monto', sql.Decimal(12, 2), saldoDisponible)
+                .input('Observacion', sql.VarChar(255), obsLimpia)
+                .input('ParcialesDesc', sql.Decimal(12, 2), pagosParcialesPendientes)
                 .query(`
-                    INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total)
+                    INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
                     OUTPUT INSERTED.Id_Liquidacion
-                    VALUES (@Id_Empleada, @Monto)
+                    VALUES (@Id_Empleada, @Monto, 0, 0, @Observacion, @ParcialesDesc)
                 `);
             const idLiquidacionGenerada = resultLiq.recordset[0].Id_Liquidacion;
 
-            const requestUpdate = new sql.Request(transaction);
-            await requestUpdate
+            await new sql.Request(transaction)
                 .input('Id_Empleada', sql.Int, id)
                 .input('Id_Liquidacion', sql.Int, idLiquidacionGenerada)
                 .query(`
                     UPDATE Turno SET Liquidado = 1, Id_Liquidacion = @Id_Liquidacion
                     WHERE Id_Empleada = @Id_Empleada AND Estado = 'Pagado' AND Liquidado = 0
                 `);
+
+            if (pagosParcialesPendientes > 0) {
+                await new sql.Request(transaction)
+                    .input('Id_Empleada', sql.Int, id)
+                    .input('Id_Liq_Cierre', sql.Int, idLiquidacionGenerada)
+                    .query(`
+                        UPDATE Liquidacion_Sueldo
+                        SET Parcial_Cerrada = 1, Id_Liquidacion_Cierre = @Id_Liq_Cierre
+                        WHERE Id_Empleada = @Id_Empleada AND ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+                    `);
+            }
                 
             await transaction.commit();
             res.status(200).json({ message: "Sueldo liquidado con éxito" });
@@ -1296,7 +1594,7 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
         }
     } catch (err) {
         console.error("Error al liquidar sueldo:", err);
-        res.status(500).send("Error interno del servidor");
+        res.status(500).json({ error: "Error interno del servidor" });
     }
 });
 
@@ -1304,8 +1602,12 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
 app.get('/api/liquidaciones', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
+        await asegurarColumnasLiquidacionParcial(pool);
         let result = await pool.request().query(`
-            SELECT ls.Id_Liquidacion, ls.Fecha, ls.Monto_Total, e.Nombre_Ap
+            SELECT ls.Id_Liquidacion, ls.Fecha, ls.Monto_Total, e.Nombre_Ap,
+                   ISNULL(ls.Es_Parcial, 0) AS Es_Parcial,
+                   ls.Observacion,
+                   ISNULL(ls.Monto_Parciales_Descontados, 0) AS Monto_Parciales_Descontados
             FROM Liquidacion_Sueldo ls
             JOIN Empleada e ON ls.Id_Empleada = e.Id_Empleada
             ORDER BY ls.Fecha DESC
@@ -1321,9 +1623,18 @@ app.get('/api/empleadas/:id/liquidaciones', async (req, res) => {
     const { id } = req.params;
     try {
         let pool = await sql.connect(dbConfig);
+        await asegurarColumnasLiquidacionParcial(pool);
         const result = await pool.request()
             .input('Id_Empleada', sql.Int, id)
-            .query(`SELECT Id_Liquidacion, Fecha, Monto_Total FROM Liquidacion_Sueldo WHERE Id_Empleada = @Id_Empleada ORDER BY Fecha DESC`);
+            .query(`
+                SELECT Id_Liquidacion, Fecha, Monto_Total,
+                       ISNULL(Es_Parcial, 0) AS Es_Parcial,
+                       Observacion,
+                       ISNULL(Monto_Parciales_Descontados, 0) AS Monto_Parciales_Descontados
+                FROM Liquidacion_Sueldo
+                WHERE Id_Empleada = @Id_Empleada
+                ORDER BY Fecha DESC
+            `);
         res.json(result.recordset);
     } catch (err) {
         console.error("Error trayendo los pagos de la empleada:", err);
@@ -1336,6 +1647,21 @@ app.get('/api/liquidaciones/:id/detalles', async (req, res) => {
     try {
         let pool = await sql.connect(dbConfig);
         await asegurarColumnasDescuentoTurno(pool);
+        await asegurarColumnasLiquidacionParcial(pool);
+
+        const liqRes = await pool.request()
+            .input('Id_Liquidacion', sql.Int, id)
+            .query(`
+                SELECT ls.Id_Liquidacion, ls.Fecha, ls.Monto_Total,
+                       ISNULL(ls.Es_Parcial, 0) AS Es_Parcial,
+                       ls.Observacion,
+                       ISNULL(ls.Monto_Parciales_Descontados, 0) AS Monto_Parciales_Descontados,
+                       e.Nombre_Ap
+                FROM Liquidacion_Sueldo ls
+                JOIN Empleada e ON ls.Id_Empleada = e.Id_Empleada
+                WHERE ls.Id_Liquidacion = @Id_Liquidacion
+            `);
+
         const result = await pool.request()
             .input('Id_Liquidacion', sql.Int, id)
             .query(`
@@ -1373,7 +1699,10 @@ app.get('/api/liquidaciones/:id/detalles', async (req, res) => {
                 ) Extras ON t.Id_Turno = Extras.Id_Turno
                 WHERE t.Id_Liquidacion = @Id_Liquidacion ORDER BY t.Fecha_Hora DESC
             `);
-        res.json(result.recordset);
+        res.json({
+            liquidacion: liqRes.recordset[0] || null,
+            turnos: result.recordset || []
+        });
     } catch (err) {
         console.error("Error trayendo detalles de liquidación:", err);
         res.status(500).send("Error interno del servidor");

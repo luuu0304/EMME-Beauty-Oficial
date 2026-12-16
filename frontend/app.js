@@ -4492,9 +4492,17 @@ async function cargarEmpleadas() {
                 const fechaObj = new Date(empleada.Ultima_Fecha_Liq);
                 const fechaLimpia = fechaObj.toLocaleDateString('es-AR');
                 const montoLimpio = empleada.Ultimo_Monto_Liq.toLocaleString('es-AR');
+                const tagParcialUlt = empleada.Ultima_Es_Parcial
+                    ? ' <span style="display:inline-block; font-size:10px; background:#fff3cd; color:#856404; padding:1px 5px; border-radius:4px; font-weight:700; border:1px solid #ffeeba; vertical-align:middle;">Parcial</span>'
+                    : '';
                 
-                infoUltimaLiq = `<span style="font-size: 12px; color: #666; font-weight: 500;">Última liq: <strong>$${montoLimpio}</strong> el ${fechaLimpia}</span>`;
+                infoUltimaLiq = `<span style="font-size: 12px; color: #666; font-weight: 500;">Última liq: <strong>$${montoLimpio}</strong>${tagParcialUlt} el ${fechaLimpia}</span>`;
             }
+
+            const parcialesPend = parseFloat(empleada.Pagos_Parciales_Pendientes) || 0;
+            const infoParcialesHtml = parcialesPend > 0
+                ? `<span style="display: block; font-size: 11.5px; color: #856404; margin-bottom: 6px;">(Ya entregados $${Math.round(parcialesPend).toLocaleString('es-AR')} en pago parcial)</span>`
+                : '';
 
             const tarjetaHTML = `
                 <div class="card">
@@ -4511,8 +4519,9 @@ async function cargarEmpleadas() {
                         <span style="font-size: 13px; color: #666; display: block; margin-bottom: 5px;">Saldo Acumulado</span>
                         
                         <strong style="font-size: 26px; color: #28a745; display: block; margin-bottom: 5px;">
-                            $${empleada.Saldo_Acumulado.toLocaleString('es-AR')}
+                            $${Math.round(empleada.Saldo_Acumulado || 0).toLocaleString('es-AR')}
                         </strong>
+                        ${infoParcialesHtml}
                         
                         <div style="margin-bottom: 15px; border-top: 1px dashed #ddd; padding-top: 8px;">
                             ${infoUltimaLiq}
@@ -4778,24 +4787,397 @@ async function verDetalleSueldo(idEmpleada, nombre) {
     }
 }
 
+let estadoModalLiquidar = {
+    idEmpleada: null,
+    nombre: '',
+    modo: 'turnos',
+    turnos: [],
+    totalTurnos: 0,
+    pagosParcialesPendientes: 0,
+    saldoDisponible: 0
+};
+
+const modalLiquidarSueldoEl = document.getElementById('modalLiquidarSueldo');
+if (modalLiquidarSueldoEl) {
+    modalLiquidarSueldoEl.addEventListener('click', function(e) {
+        if (e.target === modalLiquidarSueldoEl) cerrarModalLiquidarSueldo();
+    });
+}
+
+function cerrarModalLiquidarSueldo() {
+    const modal = document.getElementById('modalLiquidarSueldo');
+    if (modal) modal.classList.remove('active');
+}
+
+function cambiarModoLiquidacion(modo) {
+    estadoModalLiquidar.modo = modo;
+    const tabTurnos = document.getElementById('tabLiqTurnos');
+    const tabParcial = document.getElementById('tabLiqParcial');
+    const panelTurnos = document.getElementById('panelLiqTurnos');
+    const panelParcial = document.getElementById('panelLiqParcial');
+
+    if (modo === 'turnos') {
+        if (panelTurnos) panelTurnos.style.display = 'block';
+        if (panelParcial) panelParcial.style.display = 'none';
+        if (tabTurnos) {
+            tabTurnos.style.background = '#ffffff';
+            tabTurnos.style.color = '#2c2c2c';
+            tabTurnos.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)';
+        }
+        if (tabParcial) {
+            tabParcial.style.background = 'transparent';
+            tabParcial.style.color = '#666';
+            tabParcial.style.boxShadow = 'none';
+        }
+        recalcularSumadorTurnosLiq();
+    } else {
+        if (panelTurnos) panelTurnos.style.display = 'none';
+        if (panelParcial) panelParcial.style.display = 'block';
+        if (tabParcial) {
+            tabParcial.style.background = '#ffffff';
+            tabParcial.style.color = '#2c2c2c';
+            tabParcial.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)';
+        }
+        if (tabTurnos) {
+            tabTurnos.style.background = 'transparent';
+            tabTurnos.style.color = '#666';
+            tabTurnos.style.boxShadow = 'none';
+        }
+        recalcularResumenLiqParcial();
+    }
+}
+
+function seleccionarTodosTurnosLiq(marcar) {
+    const checks = document.querySelectorAll('.chk-turno-liq');
+    checks.forEach(chk => { chk.checked = Boolean(marcar); });
+    const chkMaster = document.getElementById('chkTodosTurnosLiq');
+    if (chkMaster) chkMaster.checked = Boolean(marcar);
+    if (marcar) {
+        const inputFecha = document.getElementById('inputFechaCorteLiq');
+        if (inputFecha) inputFecha.value = '';
+    }
+    recalcularSumadorTurnosLiq();
+}
+
+function aplicarFiltroFechaCorteLiq() {
+    const fechaCorte = document.getElementById('inputFechaCorteLiq')?.value;
+    if (!fechaCorte) return;
+
+    const checks = document.querySelectorAll('.chk-turno-liq');
+    checks.forEach(chk => {
+        const fechaTurno = chk.getAttribute('data-fecha') || '';
+        chk.checked = (fechaTurno !== '' && fechaTurno <= fechaCorte);
+    });
+    recalcularSumadorTurnosLiq();
+}
+
+function recalcularSumadorTurnosLiq() {
+    const checks = document.querySelectorAll('.chk-turno-liq');
+    const totalCantidad = checks.length;
+    let cantidadSel = 0;
+    let subtotalSel = 0;
+
+    checks.forEach(chk => {
+        if (chk.checked) {
+            cantidadSel++;
+            subtotalSel += parseFloat(chk.getAttribute('data-comision')) || 0;
+        }
+    });
+
+    const chkMaster = document.getElementById('chkTodosTurnosLiq');
+    if (chkMaster) {
+        chkMaster.checked = (totalCantidad > 0 && cantidadSel === totalCantidad);
+        chkMaster.indeterminate = (cantidadSel > 0 && cantidadSel < totalCantidad);
+    }
+
+    const parciales = estadoModalLiquidar.pagosParcialesPendientes || 0;
+    const totalTurnosTodos = estadoModalLiquidar.totalTurnos || 0;
+    const errorDiv = document.getElementById('errorTurnosInsuficientesLiq');
+    const btnConfirmar = document.getElementById('btnConfirmarLiquidacion');
+
+    const contadorEl = document.getElementById('liqContadorTurnos');
+    const subtotalEl = document.getElementById('liqSubtotalTurnos');
+    const filaParciales = document.getElementById('filaParcialesDescontarLiq');
+    const montoParcialesEl = document.getElementById('liqMontoParcialesDescontar');
+    const totalPagarEl = document.getElementById('liqTotalPagarAhora');
+    const restanteEl = document.getElementById('liqSaldoRestanteTurnos');
+
+    if (contadorEl) contadorEl.textContent = `${cantidadSel} de ${totalCantidad} turnos seleccionados`;
+    if (subtotalEl) subtotalEl.textContent = `$${Math.round(subtotalSel).toLocaleString('es-AR')}`;
+
+    if (filaParciales && montoParcialesEl) {
+        if (parciales > 0) {
+            filaParciales.style.display = 'flex';
+            montoParcialesEl.textContent = `-$${Math.round(parciales).toLocaleString('es-AR')}`;
+        } else {
+            filaParciales.style.display = 'none';
+        }
+    }
+
+    const cubreParciales = (subtotalSel + 0.01 >= parciales);
+    const netoAPagar = Math.max(0, subtotalSel - parciales);
+    const quedaraAcumulado = Math.max(0, totalTurnosTodos - subtotalSel);
+
+    if (totalPagarEl) totalPagarEl.textContent = `$${Math.round(netoAPagar).toLocaleString('es-AR')}`;
+    if (restanteEl) restanteEl.textContent = `$${Math.round(quedaraAcumulado).toLocaleString('es-AR')}`;
+
+    if (estadoModalLiquidar.modo === 'turnos') {
+        if (cantidadSel === 0) {
+            if (errorDiv) {
+                errorDiv.style.display = 'block';
+                errorDiv.textContent = 'Seleccioná al menos un turno para liquidar.';
+            }
+            if (btnConfirmar) btnConfirmar.disabled = true;
+        } else if (!cubreParciales) {
+            if (errorDiv) {
+                errorDiv.style.display = 'block';
+                errorDiv.textContent = `Los turnos seleccionados deben sumar al menos $${Math.round(parciales).toLocaleString('es-AR')} para cubrir los pagos parciales previos.`;
+            }
+            if (btnConfirmar) btnConfirmar.disabled = true;
+        } else {
+            if (errorDiv) errorDiv.style.display = 'none';
+            if (btnConfirmar) btnConfirmar.disabled = false;
+        }
+    }
+}
+
+function recalcularResumenLiqParcial() {
+    const disponible = estadoModalLiquidar.saldoDisponible || 0;
+    const inputMonto = document.getElementById('inputMontoLiqParcial');
+    const monto = parseFloat(inputMonto?.value) || 0;
+    const errorEl = document.getElementById('errorMontoParcialLiq');
+    const restanteEl = document.getElementById('liqParcialSaldoRestante');
+    const labelRestanteEl = document.getElementById('liqParcialLabelRestante');
+    const btnConfirmar = document.getElementById('btnConfirmarLiquidacion');
+
+    const restante = Math.max(0, disponible - monto);
+    if (restanteEl) restanteEl.textContent = `$${Math.round(restante).toLocaleString('es-AR')}`;
+
+    if (labelRestanteEl) {
+        if (monto > 0 && Math.abs(monto - disponible) < 0.01) {
+            labelRestanteEl.textContent = 'Cubre el 100% del saldo (cerrará todos los turnos pendientes):';
+        } else {
+            labelRestanteEl.textContent = 'Saldo que quedará acumulado:';
+        }
+    }
+
+    if (estadoModalLiquidar.modo === 'parcial') {
+        if (disponible <= 0) {
+            if (errorEl) {
+                errorEl.style.display = 'block';
+                errorEl.textContent = 'No hay saldo acumulado disponible para liquidar.';
+            }
+            if (btnConfirmar) btnConfirmar.disabled = true;
+        } else if (monto <= 0) {
+            if (errorEl) errorEl.style.display = 'none';
+            if (btnConfirmar) btnConfirmar.disabled = true;
+        } else if (monto > disponible + 0.01) {
+            if (errorEl) {
+                errorEl.style.display = 'block';
+                errorEl.textContent = `El monto no puede superar el saldo acumulado ($${Math.round(disponible).toLocaleString('es-AR')}).`;
+            }
+            if (btnConfirmar) btnConfirmar.disabled = true;
+        } else {
+            if (errorEl) errorEl.style.display = 'none';
+            if (btnConfirmar) btnConfirmar.disabled = false;
+        }
+    }
+}
+
 async function liquidarSueldo(idEmpleada, nombre) {
-    const confirmacion = await pedirConfirmacion(`¿Confirmás la liquidación del sueldo pendiente para ${nombre}? Esta acción dejará su caja en cero.`);
+    estadoModalLiquidar = {
+        idEmpleada,
+        nombre,
+        modo: 'turnos',
+        turnos: [],
+        totalTurnos: 0,
+        pagosParcialesPendientes: 0,
+        saldoDisponible: 0
+    };
+
+    const tituloSpan = document.querySelector('#tituloModalLiquidar span');
+    if (tituloSpan) tituloSpan.textContent = `Liquidar a ${nombre}`;
+
+    const tbody = document.getElementById('tablaTurnosLiquidarBody');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding: 20px; color: #888;">Cargando turnos pendientes...</td></tr>';
+
+    const inputFecha = document.getElementById('inputFechaCorteLiq');
+    if (inputFecha) inputFecha.value = '';
+    const inputMontoParcial = document.getElementById('inputMontoLiqParcial');
+    if (inputMontoParcial) inputMontoParcial.value = '';
+    const inputObsParcial = document.getElementById('inputObsLiqParcial');
+    if (inputObsParcial) inputObsParcial.value = '';
+
+    const alertaParciales = document.getElementById('alertaParcialesPreviosLiq');
+    if (alertaParciales) alertaParciales.style.display = 'none';
+
+    const modal = document.getElementById('modalLiquidarSueldo');
+    if (modal) modal.classList.add('active');
+
+    cambiarModoLiquidacion('turnos');
+
+    try {
+        const resp = await fetch(`/api/empleadas/${idEmpleada}/liquidacion-preview`);
+        if (!resp.ok) throw new Error('Error consultando turnos pendientes');
+        const data = await resp.json();
+
+        estadoModalLiquidar.turnos = data.turnos || [];
+        estadoModalLiquidar.totalTurnos = parseFloat(data.totalTurnos) || 0;
+        estadoModalLiquidar.pagosParcialesPendientes = parseFloat(data.pagosParcialesPendientes) || 0;
+        estadoModalLiquidar.saldoDisponible = parseFloat(data.saldoDisponible) || 0;
+
+        if (alertaParciales && estadoModalLiquidar.pagosParcialesPendientes > 0) {
+            alertaParciales.style.display = 'block';
+            alertaParciales.innerHTML = `
+                <strong>Pagos parciales previos:</strong> Esta profesional ya recibió <strong>$${Math.round(estadoModalLiquidar.pagosParcialesPendientes).toLocaleString('es-AR')}</strong> en pagos parciales que se descontarán automáticamente al cerrar turnos.
+            `;
+        }
+
+        const saldoDispEl = document.getElementById('liqParcialSaldoDisponible');
+        if (saldoDispEl) saldoDispEl.textContent = `$${Math.round(estadoModalLiquidar.saldoDisponible).toLocaleString('es-AR')}`;
+        if (inputMontoParcial) inputMontoParcial.max = Math.round(estadoModalLiquidar.saldoDisponible);
+
+        if (tbody) {
+            tbody.innerHTML = '';
+            if (estadoModalLiquidar.turnos.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding: 24px; color: #888;">No hay turnos pendientes para liquidar.</td></tr>';
+            } else {
+                estadoModalLiquidar.turnos.forEach(t => {
+                    const fechaIso = String(t.Fecha_Hora || '').slice(0, 10);
+                    const fechaObj = new Date(t.Fecha_Hora);
+                    const fechaLimpia = fechaObj.toLocaleDateString('es-AR') + ' ' + fechaObj.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+                    const comisionNum = parseFloat(t.A_Cobrar) || 0;
+                    const badgeAjustado = (t.Comision_Ajustada !== null && t.Comision_Ajustada !== undefined)
+                        ? '<span style="display: inline-block; margin-left: 5px; font-size: 10px; background: #fff3cd; color: #856404; padding: 1px 5px; border-radius: 4px; font-weight: 700;">Ajustado</span>'
+                        : '';
+
+                    tbody.innerHTML += `
+                        <tr style="border-bottom: 1px solid #eee;">
+                            <td style="padding: 9px 12px; text-align: center;">
+                                <input type="checkbox" class="chk-turno-liq" data-id="${t.Id_Turno}" data-comision="${comisionNum}" data-fecha="${fechaIso}" onchange="recalcularSumadorTurnosLiq()" checked style="cursor: pointer; width: 15px; height: 15px;">
+                            </td>
+                            <td style="padding: 9px 10px; color: #555; white-space: nowrap;">${fechaLimpia}</td>
+                            <td style="padding: 9px 10px; font-weight: 500;">${t.Nombre_Clienta}</td>
+                            <td style="padding: 9px 10px; color: #555;">${t.Nombre_Servicio}</td>
+                            <td style="padding: 9px 12px; text-align: right; font-weight: 600; color: #28a745; white-space: nowrap;">
+                                $${Math.round(comisionNum).toLocaleString('es-AR')}${badgeAjustado}
+                            </td>
+                        </tr>
+                    `;
+                });
+            }
+        }
+
+        recalcularSumadorTurnosLiq();
+    } catch (err) {
+        console.error('Error cargando modal de liquidación:', err);
+        if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding: 20px; color: #d9534f;">Error al cargar los turnos pendientes.</td></tr>';
+        const btnConfirmar = document.getElementById('btnConfirmarLiquidacion');
+        if (btnConfirmar) btnConfirmar.disabled = true;
+    }
+}
+
+async function confirmarLiquidacionSueldo() {
+    const { idEmpleada, nombre, modo, pagosParcialesPendientes, totalTurnos, saldoDisponible } = estadoModalLiquidar;
+    if (!idEmpleada) return;
+
+    let payload = {};
+    let resumenHtml = '';
+
+    if (modo === 'turnos') {
+        const checks = document.querySelectorAll('.chk-turno-liq:checked');
+        const idsTurnos = [];
+        let subtotal = 0;
+        checks.forEach(chk => {
+            idsTurnos.push(parseInt(chk.getAttribute('data-id'), 10));
+            subtotal += parseFloat(chk.getAttribute('data-comision')) || 0;
+        });
+
+        if (idsTurnos.length === 0) {
+            mostrarNotificacion('Seleccioná al menos un turno para liquidar.', 'warning');
+            return;
+        }
+
+        if (subtotal + 0.01 < pagosParcialesPendientes) {
+            mostrarNotificacion('Los turnos seleccionados no cubren los pagos parciales previos.', 'warning');
+            return;
+        }
+
+        const neto = Math.max(0, subtotal - pagosParcialesPendientes);
+        const restante = Math.max(0, totalTurnos - subtotal);
+        payload = { modo: 'turnos', idsTurnos };
+
+        const lineaParciales = pagosParcialesPendientes > 0
+            ? `<div><strong>Pagos parciales previos:</strong> <span style="color: #856404;">-$${Math.round(pagosParcialesPendientes).toLocaleString('es-AR')}</span></div>`
+            : '';
+
+        resumenHtml = `
+            ¿Confirmás la liquidación para <strong>${nombre}</strong>?
+            <div style="margin-top: 12px; padding: 12px 14px; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; text-align: left; font-size: 13.5px; line-height: 1.7;">
+                <div><strong>Turnos a liquidar:</strong> ${idsTurnos.length} de ${estadoModalLiquidar.turnos.length}</div>
+                <div><strong>Subtotal turnos:</strong> $${Math.round(subtotal).toLocaleString('es-AR')}</div>
+                ${lineaParciales}
+                <div><strong>Quedará acumulado:</strong> $${Math.round(restante).toLocaleString('es-AR')}</div>
+                <div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed #dcdcdc; font-size: 15px;">
+                    <strong>Total a entregar ahora:</strong> <span style="color: #28a745; font-weight: 700;">$${Math.round(neto).toLocaleString('es-AR')}</span>
+                </div>
+            </div>
+        `;
+    } else {
+        const montoParcial = parseFloat(document.getElementById('inputMontoLiqParcial')?.value) || 0;
+        const observacion = (document.getElementById('inputObsLiqParcial')?.value || '').trim();
+
+        if (montoParcial <= 0) {
+            mostrarNotificacion('Ingresá un monto válido mayor a $0.', 'warning');
+            return;
+        }
+        if (montoParcial > saldoDisponible + 0.01) {
+            mostrarNotificacion('El monto no puede superar el saldo acumulado.', 'warning');
+            return;
+        }
+
+        const restante = Math.max(0, saldoDisponible - montoParcial);
+        const cierraTodo = Math.abs(montoParcial - saldoDisponible) < 0.01;
+        payload = { modo: 'parcial', montoParcial, observacion };
+
+        resumenHtml = `
+            ¿Confirmás el ${cierraTodo ? 'pago total' : 'pago parcial'} para <strong>${nombre}</strong>?
+            <div style="margin-top: 12px; padding: 12px 14px; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; text-align: left; font-size: 13.5px; line-height: 1.7;">
+                <div><strong>Modalidad:</strong> ${cierraTodo ? 'Liquidación completa (cierra turnos pendientes)' : 'Pago parcial sobre saldo acumulado'}</div>
+                ${observacion ? `<div><strong>Observación:</strong> ${observacion}</div>` : ''}
+                <div><strong>Quedará acumulado:</strong> $${Math.round(restante).toLocaleString('es-AR')}</div>
+                <div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed #dcdcdc; font-size: 15px;">
+                    <strong>Monto a entregar ahora:</strong> <span style="color: #28a745; font-weight: 700;">$${Math.round(montoParcial).toLocaleString('es-AR')}</span>
+                </div>
+            </div>
+        `;
+    }
+
+    const confirmacion = await pedirConfirmacion(resumenHtml, {
+        esHtml: true,
+        colorBoton: '#28a745',
+        textoBoton: 'Sí, confirmar pago'
+    });
     if (!confirmacion) return;
 
     try {
-        const respuesta = await fetch(`/api/empleadas/${idEmpleada}/liquidar`, { 
-            method: 'POST' 
+        const respuesta = await fetch(`/api/empleadas/${idEmpleada}/liquidar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
         });
-        
+
+        const resData = await respuesta.json().catch(() => ({}));
         if (respuesta.ok) {
-            mostrarNotificacion("¡Sueldo liquidado con éxito!", "success");
-            cargarEmpleadas(); 
+            mostrarNotificacion(resData.message || 'Liquidación registrada con éxito.', 'success');
+            cerrarModalLiquidarSueldo();
+            cargarEmpleadas();
         } else {
-            mostrarNotificacion("Error al liquidar el sueldo o la caja ya estaba en cero.", "error");
+            mostrarNotificacion(resData.error || 'No se pudo completar la liquidación.', 'error');
         }
     } catch (error) {
         console.error(error);
-        mostrarNotificacion("Error de conexión con el servidor.", "error");
+        mostrarNotificacion('Error de conexión con el servidor.', 'error');
     }
 }
 
@@ -4999,14 +5381,17 @@ function dibujarTablaCobros(lista) {
     lista.forEach(liq => {
         const fechaObj = new Date(liq.Fecha);
         const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+        const badgeParcial = liq.Es_Parcial
+            ? ' <span style="display:inline-block; margin-left:6px; font-size:10.5px; background:#fff3cd; color:#856404; padding:2px 6px; border-radius:4px; font-weight:700; border:1px solid #ffeeba;">Parcial</span>'
+            : '';
         
         tbody.innerHTML += `
             <tr style="border-bottom: 1px solid #eee; transition: background-color 0.2s;">
                 <td style="padding: 11px 14px; color: #555;">${fechaLimpia}</td>
                 <td style="padding: 11px 14px; font-weight: 500; color: #333;">${liq.Nombre_Ap}</td>
-                <td style="padding: 11px 14px; font-weight: 600; color: #28a745;">$${liq.Monto_Total.toLocaleString('es-AR')}</td>
+                <td style="padding: 11px 14px; font-weight: 600; color: #28a745;">$${Math.round(liq.Monto_Total || 0).toLocaleString('es-AR')}${badgeParcial}</td>
                 <td style="padding: 11px 14px; text-align: center;">
-                    <button class="btn-icon" onclick="abrirDetalleCobro(${liq.Id_Liquidacion})" title="Ver servicios" style="color: #d4a347; border: none; background: transparent; cursor: pointer; padding: 4px;">
+                    <button class="btn-icon" onclick="abrirDetalleCobro(${liq.Id_Liquidacion})" title="Ver detalle del pago" style="color: #d4a347; border: none; background: transparent; cursor: pointer; padding: 4px;">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.1)'" onmouseout="this.style.transform='scale(1)'">
                             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                             <circle cx="12" cy="12" r="3"></circle>
@@ -5021,7 +5406,14 @@ function dibujarTablaCobros(lista) {
 async function abrirDetalleCobro(idLiquidacion) {
     const modal = document.getElementById('modalDetalleHistorial');
     const tbody = document.getElementById('tablaDetalleHistorialBody');
+    const resumenDiv = document.getElementById('resumenDetalleHistorial');
+    const tablaCont = document.getElementById('contenedorTablaDetalleHistorial');
     
+    if (resumenDiv) {
+        resumenDiv.style.display = 'none';
+        resumenDiv.innerHTML = '';
+    }
+    if (tablaCont) tablaCont.style.display = 'block';
     tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 20px; color: #888;">Cargando detalles de los turnos...</td></tr>';
     modal.classList.add('active'); 
 
@@ -5032,9 +5424,44 @@ async function abrirDetalleCobro(idLiquidacion) {
             throw new Error("Error en la respuesta del servidor");
         }
         
-        const detalles = await respuesta.json();
+        const data = await respuesta.json();
+        const liquidacion = Array.isArray(data) ? null : data.liquidacion;
+        const detalles = Array.isArray(data) ? data : (data.turnos || []);
         
         tbody.innerHTML = '';
+
+        if (liquidacion && liquidacion.Es_Parcial) {
+            const fechaObj = new Date(liquidacion.Fecha);
+            const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+            if (tablaCont) tablaCont.style.display = 'none';
+            if (resumenDiv) {
+                resumenDiv.style.display = 'block';
+                resumenDiv.innerHTML = `
+                    <div style="background: #fdfaf2; border: 1px solid #e6c883; border-left: 4px solid var(--mostaza); border-radius: 8px; padding: 16px 18px; line-height: 1.7; font-size: 14px; color: #333;">
+                        <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #6b521e; margin-bottom: 6px;">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                            Pago parcial sobre saldo acumulado
+                        </div>
+                        <div><strong>Fecha:</strong> ${fechaLimpia}</div>
+                        <div><strong>Monto entregado:</strong> <span style="color: #28a745; font-weight: 700;">$${Math.round(liquidacion.Monto_Total || 0).toLocaleString('es-AR')}</span></div>
+                        ${liquidacion.Observacion ? `<div><strong>Observación:</strong> ${liquidacion.Observacion}</div>` : ''}
+                        <div style="font-size: 12.5px; color: #666; margin-top: 8px;">Este pago se descontó del saldo acumulado y no cierra turnos individuales hasta la liquidación definitiva.</div>
+                    </div>
+                `;
+            }
+            return;
+        }
+
+        if (liquidacion && parseFloat(liquidacion.Monto_Parciales_Descontados) > 0 && resumenDiv) {
+            const descParcial = Math.round(parseFloat(liquidacion.Monto_Parciales_Descontados));
+            const netoEntregado = Math.round(parseFloat(liquidacion.Monto_Total) || 0);
+            resumenDiv.style.display = 'block';
+            resumenDiv.innerHTML = `
+                <div style="background: #fdfaf2; border: 1px solid #e6c883; border-left: 4px solid var(--mostaza); border-radius: 6px; padding: 10px 14px; font-size: 13px; color: #6b521e;">
+                    En esta liquidación se descontaron <strong>-$${descParcial.toLocaleString('es-AR')}</strong> entregados previamente en pagos parciales. <strong>Neto entregado en este pago: $${netoEntregado.toLocaleString('es-AR')}</strong>.
+                </div>
+            `;
+        }
         
         if (detalles.length === 0) {
             tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 30px; color: #888; font-style: italic;">No se encontraron detalles para este cobro (posiblemente sea un registro antiguo).</td></tr>';
@@ -5131,13 +5558,16 @@ async function cargarMisPagos() {
         pagos.forEach(pago => {
             const fechaObj = new Date(pago.Fecha);
             const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+            const badgeParcial = pago.Es_Parcial
+                ? ' <span style="display:inline-block; margin-left:6px; font-size:10.5px; background:#fff3cd; color:#856404; padding:2px 6px; border-radius:4px; font-weight:700; border:1px solid #ffeeba;">Parcial</span>'
+                : '';
             
             tbody.innerHTML += `
                 <tr style="border-bottom: 1px solid #eee; transition: background-color 0.2s;">
                     <td style="padding: 11px 14px; color: #555;">${fechaLimpia}</td>
-                    <td style="padding: 11px 14px; font-weight: 600; color: #28a745;">$${pago.Monto_Total.toLocaleString('es-AR')}</td>
+                    <td style="padding: 11px 14px; font-weight: 600; color: #28a745;">$${Math.round(pago.Monto_Total || 0).toLocaleString('es-AR')}${badgeParcial}</td>
                     <td style="padding: 11px 14px; text-align: center;">
-                        <button class="btn-icon" onclick="abrirDetalleCobro(${pago.Id_Liquidacion})" title="Ver servicios" style="color: #d4a347; border: none; background: transparent; cursor: pointer; padding: 4px;">
+                        <button class="btn-icon" onclick="abrirDetalleCobro(${pago.Id_Liquidacion})" title="Ver detalle del pago" style="color: #d4a347; border: none; background: transparent; cursor: pointer; padding: 4px;">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.1)'" onmouseout="this.style.transform='scale(1)'">
                                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                                 <circle cx="12" cy="12" r="3"></circle>
