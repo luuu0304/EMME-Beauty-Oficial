@@ -1531,6 +1531,13 @@
                 <input type="number" id="senaTurnoInput" min="0" placeholder="Ej. 5000" value="0">
             </div>
 
+            <div class="form-group" style="margin-top: 14px; padding: 10px 12px; background: #f8faf8; border: 1px solid #d4edda; border-radius: 8px;">
+                <label for="checkNotificarProfesionalTurno" style="display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 0; font-size: 13.5px; font-weight: 500; color: #2c3e50;">
+                    <input type="checkbox" id="checkNotificarProfesionalTurno" checked style="width: 17px; height: 17px; accent-color: #25D366; cursor: pointer; flex-shrink: 0;">
+                    <span id="textoCheckNotificarProfesional">Avisar a la profesional por WhatsApp</span>
+                </label>
+            </div>
+
             <div class="modal-footer">
                 <button class="btn-secondary" onclick="cerrarModalTurno()">Cancelar</button>
                 <button class="btn-primary" onclick="guardarTurno()">Agendar</button>

@@ -746,6 +746,11 @@ function abrirModalTurno() {
         inputSena.value = '0';
     }
 
+    const checkNotif = document.getElementById('checkNotificarProfesionalTurno');
+    const textoCheckNotif = document.getElementById('textoCheckNotificarProfesional');
+    if (checkNotif) checkNotif.checked = true;
+    if (textoCheckNotif) textoCheckNotif.textContent = 'Avisar a la profesional por WhatsApp';
+
     document.getElementById('modalNuevoTurno').classList.add('active');
 }
 
@@ -871,6 +876,11 @@ async function abrirEdicionTurno() {
         
         document.getElementById('empleadaTurno').value = turno.Id_Empleada;
         await cargarHorariosDisponibles();
+
+        const checkNotif = document.getElementById('checkNotificarProfesionalTurno');
+        const textoCheckNotif = document.getElementById('textoCheckNotificarProfesional');
+        if (checkNotif) checkNotif.checked = true;
+        if (textoCheckNotif) textoCheckNotif.textContent = 'Avisar el cambio a la profesional por WhatsApp';
 
         document.getElementById('modalNuevoTurno').classList.add('active');
     } catch (error) {
@@ -1144,17 +1154,21 @@ async function guardarTurno() {
         }
 
         const fechaHoraCompleta = `${fecha}T${hora}:00`;
+        const checkNotif = document.getElementById('checkNotificarProfesionalTurno');
+        const notificarWhatsApp = checkNotif ? Boolean(checkNotif.checked) : true;
         
         const datosFinales = idAEditar ? {
             Id_Servicio: parseInt(idServicio),
             Id_Empleada: parseInt(idEmpleada),
-            Fecha_Hora: fechaHoraCompleta
+            Fecha_Hora: fechaHoraCompleta,
+            notificarWhatsApp
         } : {
             Id_Clienta: parseInt(idClientaFinal), 
             Id_Empleada: parseInt(idEmpleada),
             Id_Servicio: parseInt(idServicio),
             Fecha_Hora: fechaHoraCompleta,
-            Sena_Monto: montoSena 
+            Sena_Monto: montoSena,
+            notificarWhatsApp
         };
 
         const url = idAEditar ? `/api/turnos/${idAEditar}` : '/api/turnos';
@@ -2696,12 +2710,25 @@ async function cancelarTurnoDesdeModal() {
     const idTurno = document.getElementById('idTurnoCobroOculto')?.value;
     if (!idTurno) return;
 
-    const confirma = await pedirConfirmacion("¿Estás segura de que deseás cancelar este turno?");
+    const mensajeHtml = `
+        <div>¿Estás segura de que deseás cancelar este turno?</div>
+        <label style="display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 8px 12px; background: #f8faf8; border: 1px solid #d4edda; border-radius: 8px; cursor: pointer; font-size: 13px; color: #2c3e50;">
+            <input type="checkbox" id="checkNotificarCancelacionTurno" checked style="width: 16px; height: 16px; accent-color: #25D366; cursor: pointer;">
+            <span>Avisar cancelación a la profesional por WhatsApp</span>
+        </label>
+    `;
+
+    const confirma = await pedirConfirmacion(mensajeHtml, { esHtml: true, textoBoton: 'Sí, cancelar turno' });
     if (!confirma) return;
+
+    const checkNotifCancel = document.getElementById('checkNotificarCancelacionTurno');
+    const notificarWhatsApp = checkNotifCancel ? Boolean(checkNotifCancel.checked) : true;
 
     try {
         const respuesta = await fetch(`/api/turnos/${idTurno}/cancelar`, {
-            method: 'PUT'
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notificarWhatsApp })
         });
 
         if (respuesta.ok) {
@@ -7735,6 +7762,21 @@ const ETIQUETAS_FUNCIONES_BOT = {
         titulo: 'Agenda diaria a Profesionales',
         horario: 'Automático todos los días a las 22:00 hs',
         variables: ['{Nombre_Empleada}', '{Lista_Turnos}']
+    },
+    'Nuevo_Turno_Empleada': {
+        titulo: 'Nuevo turno agendado (Profesional)',
+        horario: 'Automático al agendar un turno',
+        variables: ['{Nombre_Empleada}', '{Nombre_Clienta}', '{Nombre_Servicio}', '{Fecha}', '{Hora}']
+    },
+    'Cambio_Turno_Empleada': {
+        titulo: 'Turno modificado / reprogramado (Profesional)',
+        horario: 'Automático al editar un turno',
+        variables: ['{Nombre_Empleada}', '{Nombre_Clienta}', '{Nombre_Servicio}', '{Fecha}', '{Hora}', '{Fecha_Anterior}', '{Hora_Anterior}']
+    },
+    'Cancelacion_Turno_Empleada': {
+        titulo: 'Turno cancelado (Profesional)',
+        horario: 'Automático al cancelar un turno',
+        variables: ['{Nombre_Empleada}', '{Nombre_Clienta}', '{Nombre_Servicio}', '{Fecha}', '{Hora}']
     }
 };
 
