@@ -751,6 +751,11 @@ function abrirModalTurno() {
     if (checkNotif) checkNotif.checked = true;
     if (textoCheckNotif) textoCheckNotif.textContent = 'Avisar a la profesional por WhatsApp';
 
+    const checkNotifClienta = document.getElementById('checkNotificarClientaTurno');
+    const textoCheckNotifClienta = document.getElementById('textoCheckNotificarClienta');
+    if (checkNotifClienta) checkNotifClienta.checked = true;
+    if (textoCheckNotifClienta) textoCheckNotifClienta.textContent = 'Confirmar a la clienta por WhatsApp';
+
     document.getElementById('modalNuevoTurno').classList.add('active');
 }
 
@@ -881,6 +886,11 @@ async function abrirEdicionTurno() {
         const textoCheckNotif = document.getElementById('textoCheckNotificarProfesional');
         if (checkNotif) checkNotif.checked = true;
         if (textoCheckNotif) textoCheckNotif.textContent = 'Avisar el cambio a la profesional por WhatsApp';
+
+        const checkNotifClienta = document.getElementById('checkNotificarClientaTurno');
+        const textoCheckNotifClienta = document.getElementById('textoCheckNotificarClienta');
+        if (checkNotifClienta) checkNotifClienta.checked = true;
+        if (textoCheckNotifClienta) textoCheckNotifClienta.textContent = 'Avisar a la clienta por WhatsApp (si cambia día/hora)';
 
         document.getElementById('modalNuevoTurno').classList.add('active');
     } catch (error) {
@@ -1156,19 +1166,23 @@ async function guardarTurno() {
         const fechaHoraCompleta = `${fecha}T${hora}:00`;
         const checkNotif = document.getElementById('checkNotificarProfesionalTurno');
         const notificarWhatsApp = checkNotif ? Boolean(checkNotif.checked) : true;
+        const checkNotifClienta = document.getElementById('checkNotificarClientaTurno');
+        const notificarClientaWhatsApp = checkNotifClienta ? Boolean(checkNotifClienta.checked) : true;
         
         const datosFinales = idAEditar ? {
             Id_Servicio: parseInt(idServicio),
             Id_Empleada: parseInt(idEmpleada),
             Fecha_Hora: fechaHoraCompleta,
-            notificarWhatsApp
+            notificarWhatsApp,
+            notificarClientaWhatsApp
         } : {
             Id_Clienta: parseInt(idClientaFinal), 
             Id_Empleada: parseInt(idEmpleada),
             Id_Servicio: parseInt(idServicio),
             Fecha_Hora: fechaHoraCompleta,
             Sena_Monto: montoSena,
-            notificarWhatsApp
+            notificarWhatsApp,
+            notificarClientaWhatsApp
         };
 
         const url = idAEditar ? `/api/turnos/${idAEditar}` : '/api/turnos';
@@ -7777,6 +7791,16 @@ const ETIQUETAS_FUNCIONES_BOT = {
         titulo: 'Turno cancelado (Profesional)',
         horario: 'Automático al cancelar un turno',
         variables: ['{Nombre_Empleada}', '{Nombre_Clienta}', '{Nombre_Servicio}', '{Fecha}', '{Hora}']
+    },
+    'Confirmacion_Turno_Clienta': {
+        titulo: 'Confirmación al agendar (Clienta)',
+        horario: 'Automático al agendar un turno',
+        variables: ['{Nombre_Clienta}', '{Nombre_Servicio}', '{Fecha}', '{Hora}']
+    },
+    'Reprogramacion_Turno_Clienta': {
+        titulo: 'Aviso de reprogramación (Clienta)',
+        horario: 'Automático al cambiar día/hora del turno',
+        variables: ['{Nombre_Clienta}', '{Nombre_Servicio}', '{Fecha}', '{Hora}']
     }
 };
 

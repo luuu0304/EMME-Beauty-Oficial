@@ -1265,7 +1265,7 @@
                     </p>
                     
                     <div>
-                        <a href="mailto:luchicn33@gmail.com" style="display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; background: #fdfaf2; border: 1px solid #e6c883; border-radius: 20px; color: #6b521e; text-decoration: none; font-size: 12px; font-weight: 600; transition: all 0.2s;" onmouseover="this.style.background='#f6ebd0'" onmouseout="this.style.background='#fdfaf2'">
+                        <a href="mailto:lu.navarrocohen@gmail.com" style="display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; background: #fdfaf2; border: 1px solid #e6c883; border-radius: 20px; color: #6b521e; text-decoration: none; font-size: 12px; font-weight: 600; transition: all 0.2s;" onmouseover="this.style.background='#f6ebd0'" onmouseout="this.style.background='#fdfaf2'">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
                             Soporte y Contacto
                         </a>
@@ -1295,7 +1295,7 @@
                         <ul style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px;">
                             <li class="footer-solo-admin"><a href="#" onclick="const b=Array.from(document.querySelectorAll('.menu-item')).find(el=>el.textContent.trim().includes('Configuración')); if(b)b.click(); window.scrollTo({top:0,behavior:'smooth'}); return false;" style="color: var(--texto-claro); text-decoration: none; font-size: 13px; transition: color 0.2s;" onmouseover="this.style.color='var(--mostaza)'" onmouseout="this.style.color='var(--texto-claro)'">Configuración General</a></li>
                             <li><a href="#" onclick="const b=Array.from(document.querySelectorAll('.menu-item')).find(el=>el.textContent.trim().includes('Configuración')); if(b)b.click(); if(typeof cambiarVistaConfig==='function')cambiarVistaConfig('perfil'); window.scrollTo({top:0,behavior:'smooth'}); return false;" style="color: var(--texto-claro); text-decoration: none; font-size: 13px; transition: color 0.2s;" onmouseover="this.style.color='var(--mostaza)'" onmouseout="this.style.color='var(--texto-claro)'">Mi Perfil y Seguridad</a></li>
-                            <li><a href="mailto:luchicn33@gmail.com" style="color: var(--texto-claro); text-decoration: none; font-size: 13px; transition: color 0.2s;" onmouseover="this.style.color='var(--mostaza)'" onmouseout="this.style.color='var(--texto-claro)'">Mesa de Ayuda</a></li>
+                            <li><a href="mailto:lu.navarrocohen@gmail.com" style="color: var(--texto-claro); text-decoration: none; font-size: 13px; transition: color 0.2s;" onmouseover="this.style.color='var(--mostaza)'" onmouseout="this.style.color='var(--texto-claro)'">Mesa de Ayuda</a></li>
                         </ul>
                     </div>
                 </div>
@@ -1531,10 +1531,14 @@
                 <input type="number" id="senaTurnoInput" min="0" placeholder="Ej. 5000" value="0">
             </div>
 
-            <div class="form-group" style="margin-top: 14px; padding: 10px 12px; background: #f8faf8; border: 1px solid #d4edda; border-radius: 8px;">
+            <div class="form-group" style="margin-top: 14px; padding: 10px 12px; background: #f8faf8; border: 1px solid #d4edda; border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
                 <label for="checkNotificarProfesionalTurno" style="display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 0; font-size: 13.5px; font-weight: 500; color: #2c3e50;">
                     <input type="checkbox" id="checkNotificarProfesionalTurno" checked style="width: 17px; height: 17px; accent-color: #25D366; cursor: pointer; flex-shrink: 0;">
                     <span id="textoCheckNotificarProfesional">Avisar a la profesional por WhatsApp</span>
+                </label>
+                <label for="checkNotificarClientaTurno" style="display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 0; font-size: 13.5px; font-weight: 500; color: #2c3e50;">
+                    <input type="checkbox" id="checkNotificarClientaTurno" checked style="width: 17px; height: 17px; accent-color: #25D366; cursor: pointer; flex-shrink: 0;">
+                    <span id="textoCheckNotificarClienta">Confirmar a la clienta por WhatsApp</span>
                 </label>
             </div>
 

@@ -1978,8 +1978,9 @@ app.get('/api/empleadas/:id/agenda/:fecha', async (req, res) => {
 
 // Crear Turno Nuevo y registrar seña si existe
 app.post('/api/turnos', async (req, res) => {
-    const { Id_Clienta, Id_Empleada, Id_Servicio, Fecha_Hora, Sena_Monto, notificarWhatsApp } = req.body;
+    const { Id_Clienta, Id_Empleada, Id_Servicio, Fecha_Hora, Sena_Monto, notificarWhatsApp, notificarClientaWhatsApp } = req.body;
     const debeNotificar = notificarWhatsApp !== false;
+    const debeNotificarClienta = notificarClientaWhatsApp !== false;
     try {
         let pool = await sql.connect(dbConfig);
         const infoServicio = await pool.request().input('Id_Servicio', sql.Int, Id_Servicio).query(`SELECT Duracion_Minutos FROM Servicio WHERE Id_Servicio = @Id_Servicio`);
@@ -2037,6 +2038,15 @@ app.post('/api/turnos', async (req, res) => {
                 fechaHora: Fecha_Hora
             }).catch((errNotif) => console.warn('[WhatsApp] Aviso al notificar nuevo turno:', errNotif.message));
         }
+
+        if (debeNotificarClienta) {
+            notificarTurnoClientaWhatsApp({
+                tipo: 'confirmacion',
+                idClienta: Id_Clienta,
+                idServicio: Id_Servicio,
+                fechaHora: Fecha_Hora
+            }).catch((errNotif) => console.warn('[WhatsApp] Aviso al confirmar turno a clienta:', errNotif.message));
+        }
     } catch (err) {
         console.error("Error al crear turno:", err);
         res.status(500).send("Error interno del servidor");
@@ -2066,8 +2076,9 @@ app.get('/api/turnos/:id', async (req, res) => {
 app.put('/api/turnos/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const { Id_Servicio, Id_Empleada, Fecha_Hora, notificarWhatsApp } = req.body;
+        const { Id_Servicio, Id_Empleada, Fecha_Hora, notificarWhatsApp, notificarClientaWhatsApp } = req.body;
         const debeNotificar = notificarWhatsApp !== false;
+        const debeNotificarClienta = notificarClientaWhatsApp !== false;
         let pool = await sql.connect(dbConfig);
 
         const turnoPrevioRes = await pool.request()
@@ -2106,6 +2117,16 @@ app.put('/api/turnos/:id', async (req, res) => {
                 fechaHora: Fecha_Hora,
                 fechaHoraAnterior: turnoPrevio.Fecha_Hora
             }).catch((errNotif) => console.warn('[WhatsApp] Aviso al notificar cambio de turno:', errNotif.message));
+        }
+
+        // A la clienta solo se le avisa si efectivamente cambió la fecha y/o la hora (nunca por cambio de profesional)
+        if (debeNotificarClienta && turnoPrevio && cambioFechaOHoraTurno(turnoPrevio.Fecha_Hora, Fecha_Hora)) {
+            notificarTurnoClientaWhatsApp({
+                tipo: 'reprogramacion',
+                idClienta: turnoPrevio.Id_Clienta,
+                idServicio: Id_Servicio,
+                fechaHora: Fecha_Hora
+            }).catch((errNotif) => console.warn('[WhatsApp] Aviso al notificar reprogramación a clienta:', errNotif.message));
         }
     } catch (err) {
         console.error(err);
@@ -3095,8 +3116,31 @@ const PLANTILLAS_NOTIFICACION_EMPLEADA_DEFAULT = {
     'Cambio_Turno_Empleada':
         '¡Hola {Nombre_Empleada}! 🔄 Se modificó un turno de tu agenda:\n👤 Clienta: {Nombre_Clienta}\n✨ Servicio: {Nombre_Servicio}\n📅 Nuevo día: {Fecha} a las {Hora} hs\n(Antes: {Fecha_Anterior} a las {Hora_Anterior} hs)',
     'Cancelacion_Turno_Empleada':
-        '¡Hola {Nombre_Empleada}! ❌ Se canceló un turno de tu agenda:\n📅 Día: {Fecha}\n⏰ Hora: {Hora} hs\n👤 Clienta: {Nombre_Clienta}\n✨ Servicio: {Nombre_Servicio}'
+        '¡Hola {Nombre_Empleada}! ❌ Se canceló un turno de tu agenda:\n📅 Día: {Fecha}\n⏰ Hora: {Hora} hs\n👤 Clienta: {Nombre_Clienta}\n✨ Servicio: {Nombre_Servicio}',
+    'Confirmacion_Turno_Clienta':
+        '¡Hola {Nombre_Clienta}! ✨ Tu turno para el día {Fecha} a las {Hora} hs para {Nombre_Servicio} ya se encuentra registrado en nuestro sistema.\n\n¡Te esperamos! 💛 EMME Beauty',
+    'Reprogramacion_Turno_Clienta':
+        '¡Hola {Nombre_Clienta}! ✨ Tu turno para {Nombre_Servicio} fue reprogramado para el día {Fecha} a las {Hora} hs.\n\n¡Te esperamos! 💛 EMME Beauty'
 };
+
+function obtenerPrimerNombre(nombreRaw) {
+    const limpio = String(nombreRaw || '').trim();
+    if (!limpio) return '';
+    return limpio.split(/\s+/)[0];
+}
+
+function cambioFechaOHoraTurno(fechaAnterior, fechaNueva) {
+    const a = new Date(fechaAnterior);
+    const b = new Date(fechaNueva);
+    if (isNaN(a.getTime()) || isNaN(b.getTime())) return false;
+    return (
+        a.getFullYear() !== b.getFullYear() ||
+        a.getMonth() !== b.getMonth() ||
+        a.getDate() !== b.getDate() ||
+        a.getHours() !== b.getHours() ||
+        a.getMinutes() !== b.getMinutes()
+    );
+}
 
 let plantillasNotifEmpleadaVerificadas = false;
 async function asegurarPlantillasNotificacionEmpleada(pool) {
@@ -3264,6 +3308,51 @@ async function notificarTurnoEmpleadaWhatsApp({
             });
         }
     }
+}
+
+async function notificarTurnoClientaWhatsApp({ tipo, idClienta, idServicio, fechaHora }) {
+    const estadoActual = getEstadoBot();
+    if (estadoActual.estado !== 'Conectado') {
+        console.log(`[WhatsApp] Notificación a clienta (${tipo}) omitida: bot no conectado (Estado: ${estadoActual.estado}).`);
+        return;
+    }
+
+    const pool = await sql.connect(dbConfig);
+
+    const [clientaRes, servicioRes] = await Promise.all([
+        pool.request()
+            .input('id', sql.Int, idClienta)
+            .query('SELECT Nombre, Telefono FROM Clienta WHERE Id_Clienta = @id'),
+        pool.request()
+            .input('id', sql.Int, idServicio)
+            .query('SELECT Nombre FROM Servicio WHERE Id_Servicio = @id')
+    ]);
+
+    const clienta = clientaRes.recordset[0] || null;
+    if (!clienta || !clienta.Telefono || String(clienta.Telefono).replace(/\D/g, '').length < 8) {
+        console.log(`[WhatsApp] Clienta sin teléfono válido para notificación (${tipo}).`);
+        return;
+    }
+
+    const primerNombre = obtenerPrimerNombre(clienta.Nombre) || 'clienta';
+    const nombreServicio = servicioRes.recordset[0]?.Nombre || 'tu servicio';
+    const { fecha, hora } = formatearFechaHoraTurno(fechaHora);
+
+    const nombreFuncion = tipo === 'reprogramacion'
+        ? 'Reprogramacion_Turno_Clienta'
+        : 'Confirmacion_Turno_Clienta';
+
+    const textoBase = await obtenerPlantillaNotif(pool, nombreFuncion);
+    if (!textoBase) return;
+
+    const mensaje = reemplazarVariablesPlantilla(textoBase, {
+        '{Nombre_Clienta}': primerNombre,
+        '{Nombre_Servicio}': nombreServicio,
+        '{Fecha}': fecha,
+        '{Hora}': hora
+    });
+
+    await enviarMensaje(clienta.Telefono, mensaje);
 }
 
 // 1. Recordatorios a clientas con turnos pendientes para mañana
