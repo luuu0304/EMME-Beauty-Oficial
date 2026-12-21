@@ -5707,10 +5707,63 @@ async function cargarCategoriasGasto() {
     }
 }
 
+const aniosRegistradosPorSelect = {};
+
+function sincronizarSelectoresPeriodo(idSelectAnio, idSelectMes, fechasExtra = []) {
+    const selectAnio = document.getElementById(idSelectAnio);
+    const selectMes = document.getElementById(idSelectMes);
+    if (!selectAnio) return;
+
+    const ahora = new Date();
+    const anioActual = ahora.getFullYear();
+    const mesActual = String(ahora.getMonth());
+    const yaInicializado = selectAnio.dataset.inicializado === '1';
+    const valorAnioPrevio = selectAnio.value;
+
+    if (!aniosRegistradosPorSelect[idSelectAnio]) {
+        aniosRegistradosPorSelect[idSelectAnio] = new Set();
+    }
+    const setAnios = aniosRegistradosPorSelect[idSelectAnio];
+
+    for (let a = 2025; a <= anioActual; a++) {
+        setAnios.add(a);
+    }
+
+    if (Array.isArray(fechasExtra)) {
+        fechasExtra.forEach(f => {
+            if (!f) return;
+            const anioExtra = parseInt(String(f).substring(0, 4), 10);
+            if (!isNaN(anioExtra) && anioExtra >= 2020 && anioExtra <= 2100) {
+                setAnios.add(anioExtra);
+            }
+        });
+    }
+
+    const aniosOrdenados = Array.from(setAnios).sort((a, b) => b - a);
+    let htmlOpciones = '<option value="todos">Todos los años</option>';
+    aniosOrdenados.forEach(a => {
+        htmlOpciones += `<option value="${a}">${a}</option>`;
+    });
+    selectAnio.innerHTML = htmlOpciones;
+
+    if (!yaInicializado) {
+        selectAnio.value = String(anioActual);
+        if (selectMes) selectMes.value = mesActual;
+        selectAnio.dataset.inicializado = '1';
+    } else {
+        const existePrevio = valorAnioPrevio === 'todos' || setAnios.has(parseInt(valorAnioPrevio, 10));
+        selectAnio.value = existePrevio ? valorAnioPrevio : String(anioActual);
+    }
+}
+
+sincronizarSelectoresPeriodo('filtroAnioGasto', 'filtroMesGasto');
+sincronizarSelectoresPeriodo('filtroAnioIngreso', 'filtroMesIngreso');
+
 async function cargarGastos() {
     try {
         const respuesta = await fetch('/api/gastos');
         memoriaGastos = await respuesta.json(); 
+        sincronizarSelectoresPeriodo('filtroAnioGasto', 'filtroMesGasto', memoriaGastos.map(g => g.Fecha));
         aplicarFiltrosGastos(); 
     } catch (error) {
         console.error("Error conectando con la API de gastos:", error);
@@ -5918,6 +5971,7 @@ async function cargarIngresosTurnos() {
         const respuesta = await fetch('/api/ingresos/turnos');
         if (!respuesta.ok) throw new Error('Error al obtener turnos cobrados');
         const turnos = await respuesta.json();
+        sincronizarSelectoresPeriodo('filtroAnioIngreso', 'filtroMesIngreso', Array.isArray(turnos) ? turnos.map(t => t.Fecha_Hora) : []);
 
         tbody.innerHTML = '';
 
@@ -6001,6 +6055,7 @@ async function cargarIngresos() {
         cargarIngresosTurnos();
         const respuesta = await fetch('/api/ingresos');
         const ingresos = await respuesta.json();
+        sincronizarSelectoresPeriodo('filtroAnioIngreso', 'filtroMesIngreso', Array.isArray(ingresos) ? ingresos.map(i => i.Fecha) : []);
         
         const tbody = document.getElementById('tablaIngresosBody');
         if (!tbody) return;
