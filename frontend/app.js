@@ -6090,6 +6090,7 @@ function filtrarIngresos() {
 
     const filas = document.querySelectorAll('#tablaIngresosBody tr');
     let sumaTotal = 0; 
+    let cantMovimientosVisibles = 0;
 
     filas.forEach(fila => {
         if (fila.cells.length === 1) return;
@@ -6115,6 +6116,7 @@ function filtrarIngresos() {
 
         if (cumpleTexto && cumpleFecha) {
             fila.style.display = '';
+            cantMovimientosVisibles++;
             
             const montoAttr = parseFloat(fila.getAttribute('data-monto'));
             if (!isNaN(montoAttr)) {
@@ -6132,9 +6134,18 @@ function filtrarIngresos() {
     });
 
     sumaTotal = Math.round(sumaTotal * 100) / 100;
+    const textoTotalCaja = '$' + sumaTotal.toLocaleString('es-AR');
     const celdaTotal = document.getElementById('totalIngresosFiltrados');
     if (celdaTotal) {
-        celdaTotal.textContent = '$' + sumaTotal.toLocaleString('es-AR');
+        celdaTotal.textContent = textoTotalCaja;
+    }
+    const celdaTotalSup = document.getElementById('totalIngresosSuperiores');
+    if (celdaTotalSup) {
+        celdaTotalSup.textContent = textoTotalCaja;
+    }
+    const contadorMovSup = document.getElementById('contadorIngresosSuperiores');
+    if (contadorMovSup) {
+        contadorMovSup.textContent = `${cantMovimientosVisibles} ${cantMovimientosVisibles === 1 ? 'movimiento' : 'movimientos'} en pantalla`;
     }
 
     // Filtrar también la tabla de Reparto por Turnos y recalcular sus 3 sumatorias
@@ -6142,6 +6153,7 @@ function filtrarIngresos() {
     let sumaCobradoTurnos = 0;
     let sumaComisionTurnos = 0;
     let sumaLocalTurnos = 0;
+    let cantTurnosVisibles = 0;
 
     filasTurnos.forEach(fila => {
         if (fila.cells.length === 1) return;
@@ -6165,6 +6177,7 @@ function filtrarIngresos() {
 
         if (cumpleTexto && cumpleFecha) {
             fila.style.display = '';
+            cantTurnosVisibles++;
             sumaCobradoTurnos += parseFloat(fila.getAttribute('data-cobrado')) || 0;
             sumaComisionTurnos += parseFloat(fila.getAttribute('data-comision')) || 0;
             sumaLocalTurnos += parseFloat(fila.getAttribute('data-local')) || 0;
@@ -6173,15 +6186,35 @@ function filtrarIngresos() {
         }
     });
 
+    const textoCobradoTurnos = formatearMonedaConSigno(sumaCobradoTurnos);
+    const textoComisionTurnos = formatearMonedaConSigno(sumaComisionTurnos);
+    const textoLocalTurnos = formatearMonedaConSigno(sumaLocalTurnos);
+    const colorLocalTotal = sumaLocalTurnos < 0 ? '#dc3545' : '#28a745';
+
     const celdaTotalCobrado = document.getElementById('totalTurnosCobradoFiltrados');
     const celdaTotalComision = document.getElementById('totalTurnosComisionFiltrados');
     const celdaTotalLocal = document.getElementById('totalTurnosLocalFiltrados');
 
-    if (celdaTotalCobrado) celdaTotalCobrado.textContent = formatearMonedaConSigno(sumaCobradoTurnos);
-    if (celdaTotalComision) celdaTotalComision.textContent = formatearMonedaConSigno(sumaComisionTurnos);
+    if (celdaTotalCobrado) celdaTotalCobrado.textContent = textoCobradoTurnos;
+    if (celdaTotalComision) celdaTotalComision.textContent = textoComisionTurnos;
     if (celdaTotalLocal) {
-        celdaTotalLocal.textContent = formatearMonedaConSigno(sumaLocalTurnos);
-        celdaTotalLocal.style.color = sumaLocalTurnos < 0 ? '#dc3545' : '#28a745';
+        celdaTotalLocal.textContent = textoLocalTurnos;
+        celdaTotalLocal.style.color = colorLocalTotal;
+    }
+
+    const supCobrado = document.getElementById('totalTurnosCobradoSuperior');
+    const supComision = document.getElementById('totalTurnosComisionSuperior');
+    const supLocal = document.getElementById('totalTurnosLocalSuperior');
+    const contadorTurnosSup = document.getElementById('contadorTurnosSuperiores');
+
+    if (supCobrado) supCobrado.textContent = textoCobradoTurnos;
+    if (supComision) supComision.textContent = textoComisionTurnos;
+    if (supLocal) {
+        supLocal.textContent = textoLocalTurnos;
+        supLocal.style.color = colorLocalTotal;
+    }
+    if (contadorTurnosSup) {
+        contadorTurnosSup.textContent = `${cantTurnosVisibles} ${cantTurnosVisibles === 1 ? 'turno' : 'turnos'} en pantalla`;
     }
 }
 
