@@ -485,17 +485,22 @@
              3.5 Historial de Ingresos
              -------------------------------------------------- -->
         <div id="seccionIngresos" style="display: none;">
+            <nav style="margin-bottom: 20px; display: flex; gap: 10px;">
+                <button id="btnVistaIngresosCaja" class="btn-tab active" onclick="cambiarVistaIngresos('caja')">Movimientos de Caja</button>
+                <button id="btnVistaIngresosTurnos" class="btn-tab" onclick="cambiarVistaIngresos('turnos')">Reparto por Turnos</button>
+            </nav>
+
             <div style="background: white; border-radius: 12px; padding: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
                 
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <p style="color: #666; font-size: 14px;">Registro de todos los ingresos realizados.</p>
+                    <p id="subtituloIngresosVista" style="color: #666; font-size: 14px; margin: 0;">Registro de todos los ingresos realizados.</p>
                 </div>
 
                 <div style="display: flex; gap: 10px; align-items: center; background: #f8f9fa; padding: 10px 15px; border-radius: 8px; border: 1px solid #eee; margin-bottom: 20px; flex-wrap: wrap;">
                     
                     <div style="position: relative; flex: 1; min-width: 200px;">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%);"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                        <input type="text" id="buscadorIngresosTexto" onkeyup="filtrarIngresos()" placeholder="Buscar clienta, servicio, pago..." style="width: 100%; padding: 8px 12px 8px 35px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
+                        <input type="text" id="buscadorIngresosTexto" onkeyup="filtrarIngresos()" placeholder="Buscar clienta, servicio, profesional..." style="width: 100%; padding: 8px 12px 8px 35px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;">
                     </div>
 
                     <div style="width: 1px; height: 30px; background-color: #ddd; margin: 0 5px;"></div>
@@ -531,31 +536,65 @@
                     <input type="text" id="rangoFechaIngresos" placeholder="Seleccione fechas..." style="display: none; padding: 8px 12px; border: 1px solid #ccc; border-radius: 6px; width: 220px;">
                 </div>
                 
-                <div class="tabla-scroll-wrapper" style="overflow-x: auto; width: 100%; border-radius: 8px;">
-                    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
-                        <thead>
-                            <tr style="background-color: #2c3e50; color: white;">
-                                <th style="padding: 12px 14px; border-radius: 8px 0 0 0;">Fecha</th>
-                                <th style="padding: 12px 14px;">Clienta</th>
-                                <th style="padding: 12px 14px;">Servicio</th>
-                                <th style="padding: 12px 14px;">Medio de Pago</th>
-                                <th style="padding: 12px 14px; text-align: right;">Monto Total</th>
-                                <th style="padding: 12px 14px; border-radius: 0 8px 0 0; text-align: center; width: 90px;">Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody id="tablaIngresosBody">
-                            <tr>
-                                <td colspan="6" style="text-align: center; padding: 30px; color: #888;">Cargando ingresos...</td>
-                            </tr>
-                        </tbody>
-                        <tfoot style="background-color: #f8f9fa; border-top: 2px solid #ddd;">
-                            <tr>
-                                <td colspan="4" style="padding: 15px 12px; text-align: right; font-weight: bold; font-size: 15px; color: #333;">Total en pantalla:</td>
-                                <td id="totalIngresosFiltrados" style="padding: 15px 12px; text-align: right; font-weight: bold; font-size: 16px; color: #28a745;">$0</td>
-                                <td></td>
-                            </tr>
-                        </tfoot>
-                    </table>
+                <!-- VISTA 1: MOVIMIENTOS DE CAJA -->
+                <div id="vistaIngresosCaja">
+                    <div class="tabla-scroll-wrapper" style="overflow-x: auto; width: 100%; border-radius: 8px;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+                            <thead>
+                                <tr style="background-color: #2c3e50; color: white;">
+                                    <th style="padding: 12px 14px; border-radius: 8px 0 0 0;">Fecha</th>
+                                    <th style="padding: 12px 14px;">Clienta</th>
+                                    <th style="padding: 12px 14px;">Servicio</th>
+                                    <th style="padding: 12px 14px;">Medio de Pago</th>
+                                    <th style="padding: 12px 14px; text-align: right;">Monto Total</th>
+                                    <th style="padding: 12px 14px; border-radius: 0 8px 0 0; text-align: center; width: 90px;">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tablaIngresosBody">
+                                <tr>
+                                    <td colspan="6" style="text-align: center; padding: 30px; color: #888;">Cargando ingresos...</td>
+                                </tr>
+                            </tbody>
+                            <tfoot style="background-color: #f8f9fa; border-top: 2px solid #ddd;">
+                                <tr>
+                                    <td colspan="4" style="padding: 15px 12px; text-align: right; font-weight: bold; font-size: 15px; color: #333;">Total en pantalla:</td>
+                                    <td id="totalIngresosFiltrados" style="padding: 15px 12px; text-align: right; font-weight: bold; font-size: 16px; color: #28a745;">$0</td>
+                                    <td></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- VISTA 2: REPARTO POR TURNOS -->
+                <div id="vistaIngresosTurnos" style="display: none;">
+                    <div class="tabla-scroll-wrapper" style="overflow-x: auto; width: 100%; border-radius: 8px;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+                            <thead>
+                                <tr style="background-color: #2c3e50; color: white;">
+                                    <th style="padding: 12px 14px; border-radius: 8px 0 0 0; width: 105px;">Fecha</th>
+                                    <th style="padding: 12px 14px;">Clienta y Servicio</th>
+                                    <th style="padding: 12px 14px; text-align: center; width: 125px;">Estado</th>
+                                    <th style="padding: 12px 14px; text-align: right; width: 135px;">Cobrado</th>
+                                    <th style="padding: 12px 14px; text-align: right; width: 135px;">Comisión</th>
+                                    <th style="padding: 12px 14px; border-radius: 0 8px 0 0; text-align: right; width: 135px;">Local</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tablaIngresosTurnosBody">
+                                <tr>
+                                    <td colspan="6" style="text-align: center; padding: 30px; color: #888;">Cargando turnos...</td>
+                                </tr>
+                            </tbody>
+                            <tfoot style="background-color: #f8f9fa; border-top: 2px solid #ddd;">
+                                <tr>
+                                    <td colspan="3" style="padding: 15px 14px; text-align: right; font-weight: bold; font-size: 15px; color: #333;">Totales en pantalla:</td>
+                                    <td id="totalTurnosCobradoFiltrados" style="padding: 15px 14px; text-align: right; font-weight: bold; font-size: 15px; color: #333;">$0</td>
+                                    <td id="totalTurnosComisionFiltrados" style="padding: 15px 14px; text-align: right; font-weight: bold; font-size: 15px; color: #856404;">$0</td>
+                                    <td id="totalTurnosLocalFiltrados" style="padding: 15px 14px; text-align: right; font-weight: bold; font-size: 16px; color: #28a745;">$0</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -630,7 +669,7 @@
                 <div class="card" style="border-left: 4px solid var(--mostaza);">
                     <span style="font-size: 13px; color: #666; font-weight: 500;">Comisiones (Profesionales)</span>
                     <h3 id="dashSueldos" style="font-size: 28px; margin: 10px 0; color: #333;">$0</h3>
-                    <p style="font-size: 12px; color: #888; margin: 0;">Total acreditado a empleadas</p>
+                    <p id="dashSueldosPendientes" style="font-size: 12px; color: #888; margin: 0;">Pendiente de liquidación: $0</p>
                 </div>
                 <div class="card" style="background-color: #28a745; color: white; border: none; box-shadow: 0 4px 15px rgba(40,167,69,0.2);">
                     <span style="font-size: 13px; font-weight: 500; opacity: 0.9;">Ganancia Neta</span>

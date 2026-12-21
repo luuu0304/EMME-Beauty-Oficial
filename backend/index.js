@@ -2443,6 +2443,79 @@ app.get('/api/ingresos', async (req, res) => {
     }
 });
 
+// Reparto por turnos cobrados (Cobrado total, Comisión empleada y Neto para el local)
+app.get('/api/ingresos/turnos', async (req, res) => {
+    try {
+        let pool = await sql.connect(dbConfig);
+        await asegurarColumnasDescuentoTurno(pool);
+        await asegurarColumnaEsSenaIngreso(pool);
+
+        const result = await pool.request().query(`
+            SELECT 
+                t.Id_Turno,
+                t.Fecha_Hora,
+                ISNULL(c.Nombre + ' ' + c.Apellido, 'Mostrador') AS Nombre_Clienta,
+                s.Nombre AS Nombre_Servicio,
+                ISNULL(e.Nombre_Ap, '-') AS Nombre_Empleada,
+                ISNULL(t.Liquidado, 0) AS Liquidado,
+                ISNULL(t.Sena_Monto, 0) AS Sena_Monto,
+                (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Total_Servicio,
+                ISNULL(t.Descuento, 0) AS Descuento,
+                ISNULL(t.Tipo_Descuento, 'Ninguno') AS Tipo_Descuento,
+                ISNULL(t.Descuento_Afecta_Comision, 0) AS Descuento_Afecta_Comision,
+                ISNULL(ea.Porcentaje_Comision, 0.50) AS Porcentaje_Comision,
+                t.Comision_Ajustada,
+                t.Motivo_Ajuste_Comision,
+                Calc.Total_Cobrado,
+                Calc.Comision_Empleada,
+                (Calc.Total_Cobrado - Calc.Comision_Empleada) AS Monto_Local
+            FROM Turno t
+            LEFT JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
+            JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+            LEFT JOIN Empleada e ON t.Id_Empleada = e.Id_Empleada
+            LEFT JOIN Area a ON s.Id_Area = a.Id_Area
+            LEFT JOIN Empleada_Area ea ON t.Id_Empleada = ea.Id_Empleada AND a.Nombre = ea.Area
+            LEFT JOIN (
+                SELECT Id_Turno, SUM(Precio) AS Total_Extras
+                FROM Turno_Extra te
+                JOIN Extra ex ON te.Id_Extra = ex.Id_Extra
+                GROUP BY Id_Turno
+            ) Extras ON t.Id_Turno = Extras.Id_Turno
+            LEFT JOIN (
+                SELECT Id_Turno, SUM(Monto_Total) AS Monto_Checkout, COUNT(*) AS Cant_Filas
+                FROM Ingreso
+                WHERE Id_Turno IS NOT NULL AND ISNULL(Es_Sena, 0) = 0
+                GROUP BY Id_Turno
+            ) Pagos ON t.Id_Turno = Pagos.Id_Turno
+            CROSS APPLY (
+                SELECT 
+                    CASE 
+                        WHEN ISNULL(Pagos.Cant_Filas, 0) > 0 THEN (ISNULL(t.Sena_Monto, 0) + ISNULL(Pagos.Monto_Checkout, 0))
+                        ELSE CASE 
+                            WHEN (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) < 0 THEN 0
+                            ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0))
+                        END
+                    END AS Total_Cobrado,
+                    ISNULL(t.Comision_Ajustada,
+                        (CASE 
+                            WHEN ISNULL(t.Descuento_Afecta_Comision, 0) = 1 THEN 
+                                CASE WHEN (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) < 0 THEN 0
+                                     ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) END
+                            ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0))
+                        END) * ISNULL(ea.Porcentaje_Comision, 0.50)
+                    ) AS Comision_Empleada
+            ) Calc
+            WHERE t.Estado = 'Pagado'
+            ORDER BY t.Fecha_Hora DESC, t.Id_Turno DESC
+        `);
+
+        res.json(result.recordset);
+    } catch (err) {
+        console.error("Error obteniendo reparto por turnos:", err);
+        res.status(500).json({ error: "Error interno del servidor" });
+    }
+});
+
 app.post('/api/ingresos/manual', verificarNoEmpleada, async (req, res) => {
     try {
         const { Concepto, Monto_Total, Id_Medio_Pago, Medio_Pago } = req.body;
@@ -2969,12 +3042,60 @@ app.get('/api/dashboard/kpis', async (req, res) => {
             let result = await pool.request().input('Desde', sql.DateTime, fechaDesde).input('Hasta', sql.DateTime, fechaHasta).input('Id', sql.Int, idEmpleada).query(query);
             res.json(result.recordset[0]);
         } else {
-            // Lógica original para la Administradora
+            // Lógica para la Administradora: descuenta comisiones totales (liquidadas y pendientes) de la Ganancia Neta
+            await asegurarColumnasDescuentoTurno(pool);
+            await asegurarColumnasLiquidacionParcial(pool);
+
             const query = `
                 DECLARE @TotalIngresos DECIMAL(12,2) = (SELECT ISNULL(SUM(Monto_Total), 0) FROM Ingreso WHERE Fecha >= @Desde AND Fecha <= @Hasta);
                 DECLARE @TotalGastos DECIMAL(12,2) = (SELECT ISNULL(SUM(Monto), 0) FROM Gasto WHERE Fecha >= @Desde AND Fecha <= @Hasta);
-                DECLARE @TotalSueldos DECIMAL(12,2) = (SELECT ISNULL(SUM(Monto_Total), 0) FROM Liquidacion_Sueldo WHERE Fecha >= @Desde AND Fecha <= @Hasta);
-                SELECT @TotalIngresos AS Ingresos, @TotalGastos AS Gastos, @TotalSueldos AS Sueldos, (@TotalIngresos - @TotalGastos - @TotalSueldos) AS GananciaNeta;
+
+                DECLARE @TotalComisiones DECIMAL(12,2) = 0;
+                DECLARE @BrutoPendiente DECIMAL(12,2) = 0;
+
+                SELECT 
+                    @TotalComisiones = ISNULL(SUM(Calc.Comision_Empleada), 0),
+                    @BrutoPendiente = ISNULL(SUM(CASE WHEN ISNULL(t.Liquidado, 0) = 0 THEN Calc.Comision_Empleada ELSE 0 END), 0)
+                FROM Turno t
+                JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
+                LEFT JOIN Area a ON s.Id_Area = a.Id_Area
+                LEFT JOIN Empleada_Area ea ON t.Id_Empleada = ea.Id_Empleada AND a.Nombre = ea.Area
+                LEFT JOIN (
+                    SELECT Id_Turno, SUM(Precio) AS Total_Extras
+                    FROM Turno_Extra te
+                    JOIN Extra ex ON te.Id_Extra = ex.Id_Extra
+                    GROUP BY Id_Turno
+                ) Extras ON t.Id_Turno = Extras.Id_Turno
+                CROSS APPLY (
+                    SELECT ISNULL(t.Comision_Ajustada,
+                        (CASE 
+                            WHEN ISNULL(t.Descuento_Afecta_Comision, 0) = 1 THEN 
+                                CASE WHEN (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) < 0 THEN 0
+                                     ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0) - ISNULL(t.Descuento, 0)) END
+                            ELSE (s.Precio_Base + ISNULL(Extras.Total_Extras, 0))
+                        END) * ISNULL(ea.Porcentaje_Comision, 0.50)
+                    ) AS Comision_Empleada
+                ) Calc
+                WHERE t.Estado = 'Pagado' AND t.Fecha_Hora >= @Desde AND t.Fecha_Hora <= @Hasta;
+
+                DECLARE @ParcialesAbiertos DECIMAL(12,2) = (
+                    SELECT ISNULL(SUM(Monto_Total), 0)
+                    FROM Liquidacion_Sueldo
+                    WHERE ISNULL(Es_Parcial, 0) = 1 AND ISNULL(Parcial_Cerrada, 0) = 0
+                      AND Fecha >= @Desde AND Fecha <= @Hasta
+                );
+
+                DECLARE @SueldosPendientes DECIMAL(12,2) = CASE 
+                    WHEN (@BrutoPendiente - @ParcialesAbiertos) < 0 THEN 0 
+                    ELSE (@BrutoPendiente - @ParcialesAbiertos) 
+                END;
+
+                SELECT 
+                    @TotalIngresos AS Ingresos, 
+                    @TotalGastos AS Gastos, 
+                    @TotalComisiones AS Sueldos, 
+                    @SueldosPendientes AS SueldosPendientes,
+                    (@TotalIngresos - @TotalGastos - @TotalComisiones) AS GananciaNeta;
             `;
             let result = await pool.request().input('Desde', sql.DateTime, fechaDesde).input('Hasta', sql.DateTime, fechaHasta).query(query);
             res.json(result.recordset[0]);

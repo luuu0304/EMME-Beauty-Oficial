@@ -507,7 +507,9 @@ function actualizarCabecera(ruta) {
             break;
         case '/ingresos':
             if (tituloHeader) tituloHeader.textContent = 'Gestión de Ingresos';
-            document.getElementById('btnNuevoIngreso').style.display = 'block';
+            if (typeof vistaIngresosActual === 'undefined' || vistaIngresosActual === 'caja') {
+                document.getElementById('btnNuevoIngreso').style.display = 'block';
+            }
             break;
         case '/resumenes':
             if (tituloHeader) tituloHeader.textContent = 'Panel de Control';
@@ -587,12 +589,15 @@ botonesMenu.forEach(boton => {
         } else if (opcionSeleccionada === 'Ingresos') {
             if(seccionIngresos) seccionIngresos.style.display = 'block';
             tituloHeader.textContent = 'Gestión de Ingresos';
-            if (btnNuevoIngreso) btnNuevoIngreso.style.display = 'block'; 
+            if (btnNuevoIngreso) {
+                btnNuevoIngreso.style.display = (vistaIngresosActual === 'turnos') ? 'none' : 'block';
+            }
             cargarIngresos();
             
         } else if (opcionSeleccionada === 'Resúmenes') {
             if(seccionResumenes) seccionResumenes.style.display = 'block';
             tituloHeader.textContent = 'Panel de Control';
+            cargarDatosDashboard();
             
         } else if (opcionSeleccionada === 'Configuración') {
             if(seccionConfiguracion) seccionConfiguracion.style.display = 'block';
@@ -5867,8 +5872,133 @@ async function eliminarGasto(id) {
     }
 }
 
+let vistaIngresosActual = 'caja';
+
+function formatearMonedaConSigno(valor) {
+    const num = Math.round((parseFloat(valor) || 0) * 100) / 100;
+    if (num < 0) {
+        return `-$${Math.abs(num).toLocaleString('es-AR')}`;
+    }
+    return `$${num.toLocaleString('es-AR')}`;
+}
+
+function cambiarVistaIngresos(vista) {
+    vistaIngresosActual = vista === 'turnos' ? 'turnos' : 'caja';
+    const vistaCaja = document.getElementById('vistaIngresosCaja');
+    const vistaTurnos = document.getElementById('vistaIngresosTurnos');
+    const btnCaja = document.getElementById('btnVistaIngresosCaja');
+    const btnTurnos = document.getElementById('btnVistaIngresosTurnos');
+    const subtitulo = document.getElementById('subtituloIngresosVista');
+    const btnNuevo = document.getElementById('btnNuevoIngreso');
+
+    if (vistaIngresosActual === 'caja') {
+        if (vistaCaja) vistaCaja.style.display = 'block';
+        if (vistaTurnos) vistaTurnos.style.display = 'none';
+        if (btnCaja) btnCaja.classList.add('active');
+        if (btnTurnos) btnTurnos.classList.remove('active');
+        if (subtitulo) subtitulo.textContent = 'Registro de todos los ingresos realizados.';
+        if (btnNuevo) btnNuevo.style.display = 'inline-block';
+        filtrarIngresos();
+    } else {
+        if (vistaCaja) vistaCaja.style.display = 'none';
+        if (vistaTurnos) vistaTurnos.style.display = 'block';
+        if (btnTurnos) btnTurnos.classList.add('active');
+        if (btnCaja) btnCaja.classList.remove('active');
+        if (subtitulo) subtitulo.textContent = 'Desglose de turnos cobrados, comisiones de profesionales y neto para el local.';
+        if (btnNuevo) btnNuevo.style.display = 'none';
+        cargarIngresosTurnos();
+    }
+}
+
+async function cargarIngresosTurnos() {
+    const tbody = document.getElementById('tablaIngresosTurnosBody');
+    if (!tbody) return;
+
+    try {
+        const respuesta = await fetch('/api/ingresos/turnos');
+        if (!respuesta.ok) throw new Error('Error al obtener turnos cobrados');
+        const turnos = await respuesta.json();
+
+        tbody.innerHTML = '';
+
+        if (!Array.isArray(turnos) || turnos.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 25px; color: #888;">Aún no hay turnos cobrados registrados.</td></tr>`;
+            filtrarIngresos();
+            return;
+        }
+
+        turnos.forEach(t => {
+            const fechaCorta = String(t.Fecha_Hora || '').split('T')[0];
+            const partes = fechaCorta.split('-');
+            const fechaFormateada = partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : fechaCorta;
+
+            const clientaNombre = t.Nombre_Clienta || 'Mostrador';
+            const servicioNombre = t.Nombre_Servicio || '-';
+            const empleadaNombre = t.Nombre_Empleada || '-';
+
+            const estaLiquidado = Boolean(t.Liquidado);
+            const badgeEstadoHtml = estaLiquidado
+                ? `<span style="display: inline-block; padding: 3px 9px; border-radius: 12px; font-size: 11.5px; font-weight: 600; background: #e8f5e9; color: #2e7d32; border: 1px solid #c8e6c9; white-space: nowrap;">Liquidado</span>`
+                : `<span style="display: inline-block; padding: 3px 9px; border-radius: 12px; font-size: 11.5px; font-weight: 600; background: #fff8e1; color: #856404; border: 1px solid #ffeeba; white-space: nowrap;">Sin liquidar</span>`;
+
+            const cobradoNum = Math.round((parseFloat(t.Total_Cobrado) || 0) * 100) / 100;
+            const comisionNum = Math.round((parseFloat(t.Comision_Empleada) || 0) * 100) / 100;
+            const localNum = Math.round((parseFloat(t.Monto_Local) || 0) * 100) / 100;
+            const descuentoNum = Math.round((parseFloat(t.Descuento) || 0) * 100) / 100;
+
+            let subCobradoHtml = '';
+            if (descuentoNum > 0) {
+                const esPromo = Boolean(t.Descuento_Afecta_Comision);
+                const colorDesc = esPromo ? '#2e7d32' : '#856404';
+                const prefijoDesc = esPromo ? 'Promo' : 'Desc.';
+                subCobradoHtml = `<div style="font-size: 11px; color: ${colorDesc}; margin-top: 2px;">${prefijoDesc} -$${descuentoNum.toLocaleString('es-AR')}</div>`;
+            }
+
+            const tieneAjuste = (t.Comision_Ajustada !== null && t.Comision_Ajustada !== undefined);
+            let subComisionHtml = '';
+            if (tieneAjuste) {
+                const motivoTitle = (t.Motivo_Ajuste_Comision || 'Comisión ajustada manualmente').replace(/"/g, '&quot;');
+                subComisionHtml = `<div style="font-size: 11px; color: #856404; font-weight: 600; margin-top: 2px;" title="${motivoTitle}">Ajustada</div>`;
+            } else {
+                const pct = Math.round((parseFloat(t.Porcentaje_Comision) || 0.50) * 100);
+                subComisionHtml = `<div style="font-size: 11px; color: #888; margin-top: 2px;">${pct}%</div>`;
+            }
+
+            const colorLocal = localNum < 0 ? '#dc3545' : (localNum > 0 ? '#28a745' : '#666');
+
+            tbody.innerHTML += `
+                <tr style="border-bottom: 1px solid #eee;" data-fecha="${fechaCorta}" data-cobrado="${cobradoNum}" data-comision="${comisionNum}" data-local="${localNum}">
+                    <td style="padding: 11px 14px; color: #555; white-space: nowrap;">${fechaFormateada}</td>
+                    <td style="padding: 11px 14px;">
+                        <div style="font-weight: 600; color: #2c2c2c;">${clientaNombre}</div>
+                        <div style="font-size: 12px; color: #777; margin-top: 2px;">${servicioNombre} · <span style="font-style: italic; color: #555;">${empleadaNombre}</span></div>
+                    </td>
+                    <td style="padding: 11px 14px; text-align: center;">${badgeEstadoHtml}</td>
+                    <td style="padding: 11px 14px; text-align: right;">
+                        <div style="font-weight: 600; color: #333;">${formatearMonedaConSigno(cobradoNum)}</div>
+                        ${subCobradoHtml}
+                    </td>
+                    <td style="padding: 11px 14px; text-align: right;">
+                        <div style="font-weight: 600; color: #555;">${formatearMonedaConSigno(comisionNum)}</div>
+                        ${subComisionHtml}
+                    </td>
+                    <td style="padding: 11px 14px; text-align: right; font-weight: 700; color: ${colorLocal}; white-space: nowrap;">
+                        ${formatearMonedaConSigno(localNum)}
+                    </td>
+                </tr>
+            `;
+        });
+
+        filtrarIngresos();
+    } catch (error) {
+        console.error("Error al cargar reparto por turnos:", error);
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 20px; color: #dc3545;">Error al cargar los turnos.</td></tr>`;
+    }
+}
+
 async function cargarIngresos() {
     try {
+        cargarIngresosTurnos();
         const respuesta = await fetch('/api/ingresos');
         const ingresos = await respuesta.json();
         
@@ -6005,6 +6135,53 @@ function filtrarIngresos() {
     const celdaTotal = document.getElementById('totalIngresosFiltrados');
     if (celdaTotal) {
         celdaTotal.textContent = '$' + sumaTotal.toLocaleString('es-AR');
+    }
+
+    // Filtrar también la tabla de Reparto por Turnos y recalcular sus 3 sumatorias
+    const filasTurnos = document.querySelectorAll('#tablaIngresosTurnosBody tr');
+    let sumaCobradoTurnos = 0;
+    let sumaComisionTurnos = 0;
+    let sumaLocalTurnos = 0;
+
+    filasTurnos.forEach(fila => {
+        if (fila.cells.length === 1) return;
+
+        const contenidoFila = fila.textContent.toLowerCase();
+        const fechaFila = fila.getAttribute('data-fecha');
+        const cumpleTexto = contenidoFila.includes(textoBuscado);
+
+        let cumpleFecha = true;
+        if (fechaFila) {
+            if (modoFecha === 'mes') {
+                const anioFila = fechaFila.substring(0, 4);
+                const mesFila = (parseInt(fechaFila.substring(5, 7), 10) - 1).toString();
+                const pasaMes = (mesSeleccionado === 'todos') || (mesFila === mesSeleccionado);
+                const pasaAnio = (anioSeleccionado === 'todos') || (anioFila === anioSeleccionado);
+                cumpleFecha = pasaMes && pasaAnio;
+            } else if (modoFecha === 'rango' && fechaDesde && fechaHasta) {
+                cumpleFecha = (fechaFila >= fechaDesde) && (fechaFila <= fechaHasta);
+            }
+        }
+
+        if (cumpleTexto && cumpleFecha) {
+            fila.style.display = '';
+            sumaCobradoTurnos += parseFloat(fila.getAttribute('data-cobrado')) || 0;
+            sumaComisionTurnos += parseFloat(fila.getAttribute('data-comision')) || 0;
+            sumaLocalTurnos += parseFloat(fila.getAttribute('data-local')) || 0;
+        } else {
+            fila.style.display = 'none';
+        }
+    });
+
+    const celdaTotalCobrado = document.getElementById('totalTurnosCobradoFiltrados');
+    const celdaTotalComision = document.getElementById('totalTurnosComisionFiltrados');
+    const celdaTotalLocal = document.getElementById('totalTurnosLocalFiltrados');
+
+    if (celdaTotalCobrado) celdaTotalCobrado.textContent = formatearMonedaConSigno(sumaCobradoTurnos);
+    if (celdaTotalComision) celdaTotalComision.textContent = formatearMonedaConSigno(sumaComisionTurnos);
+    if (celdaTotalLocal) {
+        celdaTotalLocal.textContent = formatearMonedaConSigno(sumaLocalTurnos);
+        celdaTotalLocal.style.color = sumaLocalTurnos < 0 ? '#dc3545' : '#28a745';
     }
 }
 
@@ -6644,10 +6821,23 @@ async function cargarDatosDashboard(desdeCustom = null, hastaCustom = null) {
             document.getElementById('dashMisTurnos').textContent = kpis.MisTurnos || 0;
             document.getElementById('dashMiPromedio').textContent = kpis.MiPromedio || 0;
         } else {
-            document.getElementById('dashIngresos').textContent = `$${(kpis.Ingresos || 0).toLocaleString('es-AR')}`;
-            document.getElementById('dashGastos').textContent = `$${(kpis.Gastos || 0).toLocaleString('es-AR')}`;
-            document.getElementById('dashSueldos').textContent = `$${(kpis.Sueldos || 0).toLocaleString('es-AR')}`;
-            document.getElementById('dashGanancia').textContent = `$${(kpis.GananciaNeta || 0).toLocaleString('es-AR')}`;
+            document.getElementById('dashIngresos').textContent = formatearMonedaConSigno(kpis.Ingresos || 0);
+            document.getElementById('dashGastos').textContent = formatearMonedaConSigno(kpis.Gastos || 0);
+            document.getElementById('dashSueldos').textContent = formatearMonedaConSigno(kpis.Sueldos || 0);
+            document.getElementById('dashGanancia').textContent = formatearMonedaConSigno(kpis.GananciaNeta || 0);
+
+            const elPendientes = document.getElementById('dashSueldosPendientes');
+            if (elPendientes) {
+                const montoPend = Math.round((parseFloat(kpis.SueldosPendientes) || 0) * 100) / 100;
+                elPendientes.textContent = `Pendiente de liquidación: ${formatearMonedaConSigno(montoPend)}`;
+                if (montoPend > 0) {
+                    elPendientes.style.color = '#856404';
+                    elPendientes.style.fontWeight = '600';
+                } else {
+                    elPendientes.style.color = '#888';
+                    elPendientes.style.fontWeight = '400';
+                }
+            }
         }
 
         // Pasamos los datos extra a los gráficos
