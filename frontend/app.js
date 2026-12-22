@@ -5089,7 +5089,7 @@ async function liquidarSueldo(idEmpleada, nombre) {
                 tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding: 24px; color: #888;">No hay turnos pendientes para liquidar.</td></tr>';
             } else {
                 estadoModalLiquidar.turnos.forEach(t => {
-                    const fechaIso = String(t.Fecha_Hora || '').slice(0, 10);
+                    const fechaIso = extraerFechaLocalISO(t.Fecha_Hora, t.Fecha_ISO);
                     const fechaObj = new Date(t.Fecha_Hora);
                     const fechaLimpia = fechaObj.toLocaleDateString('es-AR') + ' ' + fechaObj.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
                     const comisionNum = parseFloat(t.A_Cobrar) || 0;
@@ -5403,7 +5403,7 @@ function aplicarFiltrosCobros() {
         let cumpleFecha = true;
 
         if (fechaDesde && fechaHasta) {
-            const fechaLiq = liq.Fecha.split('T')[0];
+            const fechaLiq = extraerFechaLocalISO(liq.Fecha, liq.Fecha_ISO);
             cumpleFecha = (fechaLiq >= fechaDesde) && (fechaLiq <= fechaHasta);
         }
 
@@ -5425,8 +5425,7 @@ function dibujarTablaCobros(lista) {
     }
 
     lista.forEach(liq => {
-        const fechaObj = new Date(liq.Fecha);
-        const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+        const fechaLimpia = formatearFechaLocalAR(liq.Fecha, liq.Fecha_ISO);
         const badgeParcial = liq.Es_Parcial
             ? ' <span style="display:inline-block; margin-left:6px; font-size:10.5px; background:#fff3cd; color:#856404; padding:2px 6px; border-radius:4px; font-weight:700; border:1px solid #ffeeba;">Parcial</span>'
             : '';
@@ -5477,8 +5476,7 @@ async function abrirDetalleCobro(idLiquidacion) {
         tbody.innerHTML = '';
 
         if (liquidacion && liquidacion.Es_Parcial) {
-            const fechaObj = new Date(liquidacion.Fecha);
-            const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+            const fechaLimpia = formatearFechaLocalAR(liquidacion.Fecha, liquidacion.Fecha_ISO);
             if (tablaCont) tablaCont.style.display = 'none';
             if (resumenDiv) {
                 resumenDiv.style.display = 'block';
@@ -5515,8 +5513,7 @@ async function abrirDetalleCobro(idLiquidacion) {
         }
         
         detalles.forEach(item => {
-            const fechaObj = new Date(item.Fecha_Hora);
-            const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+            const fechaLimpia = formatearFechaLocalAR(item.Fecha_Hora, item.Fecha_ISO);
             
             let desgloseHistorialHtml = `$${(item.Total_Servicio || item.Monto_Abonado || 0).toLocaleString('es-AR')}`;
             if (item.Descuento > 0 && item.Descuento_Afecta_Comision) {
@@ -5602,8 +5599,7 @@ async function cargarMisPagos() {
         }
         
         pagos.forEach(pago => {
-            const fechaObj = new Date(pago.Fecha);
-            const fechaLimpia = new Date(fechaObj.getTime() + fechaObj.getTimezoneOffset() * 60000).toLocaleDateString('es-AR');
+            const fechaLimpia = formatearFechaLocalAR(pago.Fecha, pago.Fecha_ISO);
             const badgeParcial = pago.Es_Parcial
                 ? ' <span style="display:inline-block; margin-left:6px; font-size:10.5px; background:#fff3cd; color:#856404; padding:2px 6px; border-radius:4px; font-weight:700; border:1px solid #ffeeba;">Parcial</span>'
                 : '';
@@ -5708,6 +5704,27 @@ async function cargarCategoriasGasto() {
 }
 
 const aniosRegistradosPorSelect = {};
+
+function extraerFechaLocalISO(valor, fechaIsoDirecta = null) {
+    if (fechaIsoDirecta && /^\d{4}-\d{2}-\d{2}$/.test(String(fechaIsoDirecta).trim())) {
+        return String(fechaIsoDirecta).trim();
+    }
+    if (!valor) return '';
+    const str = String(valor).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const d = new Date(str);
+    if (isNaN(d.getTime())) return str.split('T')[0];
+    const anio = d.getFullYear();
+    const mes = String(d.getMonth() + 1).padStart(2, '0');
+    const dia = String(d.getDate()).padStart(2, '0');
+    return `${anio}-${mes}-${dia}`;
+}
+
+function formatearFechaLocalAR(valor, fechaIsoDirecta = null) {
+    const iso = extraerFechaLocalISO(valor, fechaIsoDirecta);
+    const partes = iso.split('-');
+    return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : iso;
+}
 
 function sincronizarSelectoresPeriodo(idSelectAnio, idSelectMes, fechasExtra = []) {
     const selectAnio = document.getElementById(idSelectAnio);
@@ -5971,7 +5988,11 @@ async function cargarIngresosTurnos() {
         const respuesta = await fetch('/api/ingresos/turnos');
         if (!respuesta.ok) throw new Error('Error al obtener turnos cobrados');
         const turnos = await respuesta.json();
-        sincronizarSelectoresPeriodo('filtroAnioIngreso', 'filtroMesIngreso', Array.isArray(turnos) ? turnos.map(t => t.Fecha_Hora) : []);
+        sincronizarSelectoresPeriodo(
+            'filtroAnioIngreso',
+            'filtroMesIngreso',
+            Array.isArray(turnos) ? turnos.map(t => extraerFechaLocalISO(t.Fecha_Hora, t.Fecha_ISO)) : []
+        );
 
         tbody.innerHTML = '';
 
@@ -5982,9 +6003,8 @@ async function cargarIngresosTurnos() {
         }
 
         turnos.forEach(t => {
-            const fechaCorta = String(t.Fecha_Hora || '').split('T')[0];
-            const partes = fechaCorta.split('-');
-            const fechaFormateada = partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : fechaCorta;
+            const fechaCorta = extraerFechaLocalISO(t.Fecha_Hora, t.Fecha_ISO);
+            const fechaFormateada = formatearFechaLocalAR(t.Fecha_Hora, t.Fecha_ISO);
 
             const clientaNombre = t.Nombre_Clienta || 'Mostrador';
             const servicioNombre = t.Nombre_Servicio || '-';
@@ -6055,7 +6075,11 @@ async function cargarIngresos() {
         cargarIngresosTurnos();
         const respuesta = await fetch('/api/ingresos');
         const ingresos = await respuesta.json();
-        sincronizarSelectoresPeriodo('filtroAnioIngreso', 'filtroMesIngreso', Array.isArray(ingresos) ? ingresos.map(i => i.Fecha) : []);
+        sincronizarSelectoresPeriodo(
+            'filtroAnioIngreso',
+            'filtroMesIngreso',
+            Array.isArray(ingresos) ? ingresos.map(i => extraerFechaLocalISO(i.Fecha, i.Fecha_ISO)) : []
+        );
         
         const tbody = document.getElementById('tablaIngresosBody');
         if (!tbody) return;
@@ -6069,9 +6093,8 @@ async function cargarIngresos() {
         }
 
         ingresos.forEach(ingreso => {
-            const fechaCorta = ingreso.Fecha.split('T')[0]; 
-            const partes = fechaCorta.split('-');
-            const fechaFormateada = `${partes[2]}/${partes[1]}/${partes[0]}`;
+            const fechaCorta = extraerFechaLocalISO(ingreso.Fecha, ingreso.Fecha_ISO);
+            const fechaFormateada = formatearFechaLocalAR(ingreso.Fecha, ingreso.Fecha_ISO);
 
             const clientaMostrar = ingreso.Nombre_Clienta ? ingreso.Nombre_Clienta : '<span style="color:#aaa;">- Mostrador -</span>';
             const servicioMostrar = ingreso.Concepto ? ingreso.Concepto : (ingreso.Nombre_Servicio || '-');
@@ -6373,7 +6396,7 @@ async function abrirModalEditarPagoIngreso(idIngreso) {
             }
         });
 
-        const fechaStr = String(data.fechaOriginal || '').split('T')[0];
+        const fechaStr = extraerFechaLocalISO(data.fechaOriginal, data.fechaOriginalISO);
         let fechaFormateada = '-';
         if (fechaStr && fechaStr.includes('-')) {
             const [yyyy, mm, dd] = fechaStr.split('-');

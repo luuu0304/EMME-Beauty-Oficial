@@ -1219,7 +1219,8 @@ app.get('/api/empleadas/:id/sueldo-detalle', async (req, res) => {
             .input('Id_Empleada', sql.Int, id)
             .query(`
                 SELECT 
-                    t.Id_Turno, t.Fecha_Hora, c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
+                    t.Id_Turno, t.Fecha_Hora, CONVERT(VARCHAR(10), t.Fecha_Hora, 23) AS Fecha_ISO,
+                    c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
                     s.Nombre AS Nombre_Servicio, 
                     (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Total_Abonado,
                     (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Total_Servicio,
@@ -1279,7 +1280,8 @@ app.get('/api/empleadas/:id/liquidacion-preview', async (req, res) => {
             .input('Id_Empleada', sql.Int, id)
             .query(`
                 SELECT 
-                    t.Id_Turno, t.Fecha_Hora, c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
+                    t.Id_Turno, t.Fecha_Hora, CONVERT(VARCHAR(10), t.Fecha_Hora, 23) AS Fecha_ISO,
+                    c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
                     s.Nombre AS Nombre_Servicio,
                     (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Total_Servicio,
                     ISNULL(t.Descuento, 0) AS Descuento,
@@ -1605,7 +1607,8 @@ app.get('/api/liquidaciones', async (req, res) => {
         let pool = await sql.connect(dbConfig);
         await asegurarColumnasLiquidacionParcial(pool);
         let result = await pool.request().query(`
-            SELECT ls.Id_Liquidacion, ls.Fecha, ls.Monto_Total, e.Nombre_Ap,
+            SELECT ls.Id_Liquidacion, ls.Fecha, CONVERT(VARCHAR(10), ls.Fecha, 23) AS Fecha_ISO,
+                   ls.Monto_Total, e.Nombre_Ap,
                    ISNULL(ls.Es_Parcial, 0) AS Es_Parcial,
                    ls.Observacion,
                    ISNULL(ls.Monto_Parciales_Descontados, 0) AS Monto_Parciales_Descontados
@@ -1628,7 +1631,7 @@ app.get('/api/empleadas/:id/liquidaciones', async (req, res) => {
         const result = await pool.request()
             .input('Id_Empleada', sql.Int, id)
             .query(`
-                SELECT Id_Liquidacion, Fecha, Monto_Total,
+                SELECT Id_Liquidacion, Fecha, CONVERT(VARCHAR(10), Fecha, 23) AS Fecha_ISO, Monto_Total,
                        ISNULL(Es_Parcial, 0) AS Es_Parcial,
                        Observacion,
                        ISNULL(Monto_Parciales_Descontados, 0) AS Monto_Parciales_Descontados
@@ -1653,7 +1656,7 @@ app.get('/api/liquidaciones/:id/detalles', async (req, res) => {
         const liqRes = await pool.request()
             .input('Id_Liquidacion', sql.Int, id)
             .query(`
-                SELECT ls.Id_Liquidacion, ls.Fecha, ls.Monto_Total,
+                SELECT ls.Id_Liquidacion, ls.Fecha, CONVERT(VARCHAR(10), ls.Fecha, 23) AS Fecha_ISO, ls.Monto_Total,
                        ISNULL(ls.Es_Parcial, 0) AS Es_Parcial,
                        ls.Observacion,
                        ISNULL(ls.Monto_Parciales_Descontados, 0) AS Monto_Parciales_Descontados,
@@ -1666,7 +1669,8 @@ app.get('/api/liquidaciones/:id/detalles', async (req, res) => {
         const result = await pool.request()
             .input('Id_Liquidacion', sql.Int, id)
             .query(`
-                SELECT t.Fecha_Hora, c.Nombre + ' ' + c.Apellido AS Nombre_Clienta, s.Nombre AS Nombre_Servicio,
+                SELECT t.Fecha_Hora, CONVERT(VARCHAR(10), t.Fecha_Hora, 23) AS Fecha_ISO,
+                    c.Nombre + ' ' + c.Apellido AS Nombre_Clienta, s.Nombre AS Nombre_Servicio,
                     (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Monto_Abonado,
                     (s.Precio_Base + ISNULL(Extras.Total_Extras, 0)) AS Total_Servicio,
                     ISNULL(t.Descuento, 0) AS Descuento,
@@ -2424,6 +2428,7 @@ app.get('/api/ingresos', async (req, res) => {
                 i.Id_Medio_Pago,
                 ISNULL(i.Es_Sena, 0) AS Es_Sena,
                 i.Fecha, 
+                CONVERT(VARCHAR(10), i.Fecha, 23) AS Fecha_ISO,
                 i.Monto_Total, 
                 mp.Nombre AS Medio_Pago,
                 i.Concepto, 
@@ -2454,6 +2459,7 @@ app.get('/api/ingresos/turnos', async (req, res) => {
             SELECT 
                 t.Id_Turno,
                 t.Fecha_Hora,
+                CONVERT(VARCHAR(10), t.Fecha_Hora, 23) AS Fecha_ISO,
                 ISNULL(c.Nombre + ' ' + c.Apellido, 'Mostrador') AS Nombre_Clienta,
                 s.Nombre AS Nombre_Servicio,
                 ISNULL(e.Nombre_Ap, '-') AS Nombre_Empleada,
@@ -2561,6 +2567,7 @@ app.get('/api/ingresos/:id/detalle-edicion', verificarNoEmpleada, async (req, re
                     i.Id_Medio_Pago,
                     ISNULL(i.Es_Sena, 0) AS Es_Sena,
                     i.Fecha,
+                    CONVERT(VARCHAR(10), i.Fecha, 23) AS Fecha_ISO,
                     i.Monto_Total,
                     i.Concepto,
                     mp.Nombre AS Medio_Pago,
@@ -2591,7 +2598,8 @@ app.get('/api/ingresos/:id/detalle-edicion', verificarNoEmpleada, async (req, re
                         mp.Nombre AS Medio_Pago,
                         i.Monto_Total,
                         i.Concepto,
-                        i.Fecha
+                        i.Fecha,
+                        CONVERT(VARCHAR(10), i.Fecha, 23) AS Fecha_ISO
                     FROM Ingreso i
                     LEFT JOIN Medio_Pago mp ON i.Id_Medio_Pago = mp.Id_Medio_Pago
                     WHERE i.Id_Turno = @Id_Turno AND ISNULL(i.Es_Sena, 0) = 0
@@ -2612,6 +2620,7 @@ app.get('/api/ingresos/:id/detalle-edicion', verificarNoEmpleada, async (req, re
                 clienta: base.Nombre_Clienta || 'Mostrador',
                 conceptoBase: conceptoLimpio,
                 fechaOriginal: filas[0]?.Fecha || base.Fecha,
+                fechaOriginalISO: filas[0]?.Fecha_ISO || base.Fecha_ISO,
                 montoTotalFijo,
                 pagos: filas.map(f => ({
                     idIngreso: f.Id_Ingreso,
@@ -2632,6 +2641,7 @@ app.get('/api/ingresos/:id/detalle-edicion', verificarNoEmpleada, async (req, re
             clienta: base.Nombre_Clienta || 'Mostrador',
             conceptoBase: base.Concepto || base.Nombre_Servicio || 'Ingreso',
             fechaOriginal: base.Fecha,
+            fechaOriginalISO: base.Fecha_ISO,
             montoTotalFijo: montoIndividual,
             pagos: [
                 {
