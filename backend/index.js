@@ -48,6 +48,30 @@ const dbConfig = {
     }
 };
 
+// Formateador IANA oficial (America/Argentina/Salta) para evitar que GETDATE() del contenedor Azure SQL Edge guarde fechas en UTC
+const formateadorFechaHoraSalta = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Argentina/Salta',
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+});
+
+function obtenerAhoraArgentinaSQL(fechaBase = new Date()) {
+    const partes = {};
+    for (const p of formateadorFechaHoraSalta.formatToParts(fechaBase)) {
+        partes[p.type] = p.value;
+    }
+    return `${partes.year}-${partes.month}-${partes.day} ${partes.hour}:${partes.minute}:${partes.second}`;
+}
+
+function obtenerHoyArgentinaISO(fechaBase = new Date()) {
+    return obtenerAhoraArgentinaSQL(fechaBase).slice(0, 10);
+}
+
 // RUTA PARA EL PANEL DE CONFIGURACIÓN DEL BOT (FRONTEND)
 app.get('/api/bot/status', (req, res) => {
     const estado = getEstadoBot();
@@ -1406,13 +1430,14 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
                 if (Math.abs(montoNum - saldoDisponible) < 0.01) {
                     const resultLiq = await new sql.Request(transaction)
                         .input('Id_Empleada', sql.Int, id)
+                        .input('Fecha', sql.VarChar(19), obtenerAhoraArgentinaSQL())
                         .input('Monto', sql.Decimal(12, 2), saldoDisponible)
                         .input('Observacion', sql.VarChar(255), obsLimpia)
                         .input('ParcialesDesc', sql.Decimal(12, 2), pagosParcialesPendientes)
                         .query(`
-                            INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                            INSERT INTO Liquidacion_Sueldo (Id_Empleada, Fecha, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
                             OUTPUT INSERTED.Id_Liquidacion
-                            VALUES (@Id_Empleada, @Monto, 0, 0, @Observacion, @ParcialesDesc)
+                            VALUES (@Id_Empleada, CONVERT(DATETIME, @Fecha, 120), @Monto, 0, 0, @Observacion, @ParcialesDesc)
                         `);
                     const idLiq = resultLiq.recordset[0].Id_Liquidacion;
 
@@ -1442,11 +1467,12 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
                 // Pago parcial propiamente dicho (los turnos quedan pendientes de cierre)
                 await new sql.Request(transaction)
                     .input('Id_Empleada', sql.Int, id)
+                    .input('Fecha', sql.VarChar(19), obtenerAhoraArgentinaSQL())
                     .input('Monto', sql.Decimal(12, 2), montoNum)
                     .input('Observacion', sql.VarChar(255), obsLimpia)
                     .query(`
-                        INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
-                        VALUES (@Id_Empleada, @Monto, 1, 0, @Observacion, 0)
+                        INSERT INTO Liquidacion_Sueldo (Id_Empleada, Fecha, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                        VALUES (@Id_Empleada, CONVERT(DATETIME, @Fecha, 120), @Monto, 1, 0, @Observacion, 0)
                     `);
 
                 await transaction.commit();
@@ -1513,13 +1539,14 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
 
                 const resultLiq = await new sql.Request(transaction)
                     .input('Id_Empleada', sql.Int, id)
+                    .input('Fecha', sql.VarChar(19), obtenerAhoraArgentinaSQL())
                     .input('Monto', sql.Decimal(12, 2), montoNeto)
                     .input('Observacion', sql.VarChar(255), obsLimpia)
                     .input('ParcialesDesc', sql.Decimal(12, 2), pagosParcialesPendientes)
                     .query(`
-                        INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                        INSERT INTO Liquidacion_Sueldo (Id_Empleada, Fecha, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
                         OUTPUT INSERTED.Id_Liquidacion
-                        VALUES (@Id_Empleada, @Monto, 0, 0, @Observacion, @ParcialesDesc)
+                        VALUES (@Id_Empleada, CONVERT(DATETIME, @Fecha, 120), @Monto, 0, 0, @Observacion, @ParcialesDesc)
                     `);
                 const idLiquidacionGenerada = resultLiq.recordset[0].Id_Liquidacion;
 
@@ -1560,13 +1587,14 @@ app.post('/api/empleadas/:id/liquidar', async (req, res) => {
 
             const resultLiq = await new sql.Request(transaction)
                 .input('Id_Empleada', sql.Int, id)
+                .input('Fecha', sql.VarChar(19), obtenerAhoraArgentinaSQL())
                 .input('Monto', sql.Decimal(12, 2), saldoDisponible)
                 .input('Observacion', sql.VarChar(255), obsLimpia)
                 .input('ParcialesDesc', sql.Decimal(12, 2), pagosParcialesPendientes)
                 .query(`
-                    INSERT INTO Liquidacion_Sueldo (Id_Empleada, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
+                    INSERT INTO Liquidacion_Sueldo (Id_Empleada, Fecha, Monto_Total, Es_Parcial, Parcial_Cerrada, Observacion, Monto_Parciales_Descontados)
                     OUTPUT INSERTED.Id_Liquidacion
-                    VALUES (@Id_Empleada, @Monto, 0, 0, @Observacion, @ParcialesDesc)
+                    VALUES (@Id_Empleada, CONVERT(DATETIME, @Fecha, 120), @Monto, 0, 0, @Observacion, @ParcialesDesc)
                 `);
             const idLiquidacionGenerada = resultLiq.recordset[0].Id_Liquidacion;
 
@@ -2016,6 +2044,7 @@ app.post('/api/turnos', async (req, res) => {
             .input('Fecha_Hora', sql.DateTime, Fecha_Hora)
             .input('DuracionNueva', sql.Int, duracionNueva)
             .input('Sena_Monto', sql.Decimal(10,2), Sena_Monto || 0)
+            .input('Ahora', sql.VarChar(19), obtenerAhoraArgentinaSQL())
             .query(`
                 INSERT INTO Turno (Id_Clienta, Id_Empleada, Id_Servicio, Fecha_Hora, Fecha_Hora_Fin, Sena_Monto) 
                 VALUES (@Id_Clienta, @Id_Empleada, @Id_Servicio, @Fecha_Hora, DATEADD(MINUTE, @DuracionNueva, @Fecha_Hora), @Sena_Monto);
@@ -2028,7 +2057,7 @@ app.post('/api/turnos', async (req, res) => {
                     DECLARE @IdTransferencia INT = (SELECT TOP 1 Id_Medio_Pago FROM Medio_Pago WHERE Nombre = 'Transferencia');
                     
                     INSERT INTO Ingreso (Id_Turno, Concepto, Monto_Total, Fecha, Id_Medio_Pago, Es_Sena) 
-                    VALUES (@NuevoIdTurno, 'Seña abonada - ' + @NombreC, @Sena_Monto, GETDATE(), @IdTransferencia, 1);
+                    VALUES (@NuevoIdTurno, 'Seña abonada - ' + @NombreC, @Sena_Monto, CONVERT(DATETIME, @Ahora, 120), @IdTransferencia, 1);
                 END
             `);
         res.status(201).json({ message: "¡Turno creado exitosamente!" });
@@ -2206,11 +2235,12 @@ app.put('/api/turnos/:id/sena', verificarNoEmpleada, async (req, res) => {
                 .input('Id_Turno', sql.Int, id)
                 .input('Concepto', sql.VarChar, `Seña abonada (Agregado) - ${Nombre_Clienta || ''}`)
                 .input('Monto', sql.Decimal(10,2), diferencia)
+                .input('Ahora', sql.VarChar(19), obtenerAhoraArgentinaSQL())
                 .query(`
                     DECLARE @IdTransferencia INT = (SELECT TOP 1 Id_Medio_Pago FROM Medio_Pago WHERE Nombre = 'Transferencia');
                     
                     INSERT INTO Ingreso (Id_Turno, Concepto, Monto_Total, Fecha, Id_Medio_Pago, Es_Sena) 
-                    VALUES (@Id_Turno, @Concepto, @Monto, GETDATE(), @IdTransferencia, 1)
+                    VALUES (@Id_Turno, @Concepto, @Monto, CONVERT(DATETIME, @Ahora, 120), @IdTransferencia, 1)
                 `);
         }
         
@@ -2538,7 +2568,8 @@ app.post('/api/ingresos/manual', verificarNoEmpleada, async (req, res) => {
             .input('Concepto', sql.VarChar, String(Concepto).trim())
             .input('Monto_Total', sql.Decimal(10,2), Monto_Total)
             .input('Id_Medio_Pago', sql.Int, idMedioFinal)
-            .query(`INSERT INTO Ingreso (Fecha, Monto_Total, Id_Medio_Pago, Concepto, Es_Sena) VALUES (GETDATE(), @Monto_Total, @Id_Medio_Pago, @Concepto, 0)`);
+            .input('Ahora', sql.VarChar(19), obtenerAhoraArgentinaSQL())
+            .query(`INSERT INTO Ingreso (Fecha, Monto_Total, Id_Medio_Pago, Concepto, Es_Sena) VALUES (CONVERT(DATETIME, @Ahora, 120), @Monto_Total, @Id_Medio_Pago, @Concepto, 0)`);
         
         res.status(201).json({ message: "Ingreso manual registrado" });
     } catch (err) { 
@@ -2840,8 +2871,8 @@ app.post('/api/cobrar-turno', verificarNoEmpleada, async (req, res) => {
         const transaction = new sql.Transaction(pool);
         await transaction.begin();
         try {
-            const ahoraRes = await new sql.Request(transaction).query(`SELECT GETDATE() AS Ahora`);
-            const fechaCobroUnica = ahoraRes.recordset[0].Ahora;
+            const fechaCobroSQL = obtenerAhoraArgentinaSQL();
+            const hoySelloISO = fechaCobroSQL.slice(0, 10);
             const totalPartes = pagosValidados.length;
 
             for (let idx = 0; idx < totalPartes; idx++) {
@@ -2853,14 +2884,14 @@ app.post('/api/cobrar-turno', verificarNoEmpleada, async (req, res) => {
 
                 await new sql.Request(transaction)
                     .input('Id_Turno', sql.Int, idTurno)
-                    .input('Fecha', sql.DateTime, fechaCobroUnica)
+                    .input('Fecha', sql.VarChar(19), fechaCobroSQL)
                     .input('Concepto', sql.VarChar(200), conceptoFila)
                     .input('Monto_Total', sql.Decimal(12, 2), pago.monto)
                     .input('Id_Medio_Pago', sql.Int, pago.idMedioPago)
                     .input('Descuento', sql.Decimal(12, 2), descuentoFila)
                     .query(`
                         INSERT INTO Ingreso (Id_Turno, Fecha, Concepto, Monto_Total, Id_Medio_Pago, Descuento, Es_Sena)
-                        VALUES (@Id_Turno, @Fecha, @Concepto, @Monto_Total, @Id_Medio_Pago, @Descuento, 0)
+                        VALUES (@Id_Turno, CONVERT(DATETIME, @Fecha, 120), @Concepto, @Monto_Total, @Id_Medio_Pago, @Descuento, 0)
                     `);
             }
             
@@ -2938,10 +2969,11 @@ app.post('/api/cobrar-turno', verificarNoEmpleada, async (req, res) => {
 
                         await new sql.Request(transaction)
                             .input('Id_Clienta', sql.Int, idClientaTurno)
+                            .input('Fecha_Sello', sql.VarChar(10), hoySelloISO)
                             .input('Numero_Slot', sql.Int, slotCorrespondiente)
                             .query(`
                                 INSERT INTO Sello_Fidelidad (Id_Clienta, Fecha_Sello, Numero_Slot, Activo)
-                                VALUES (@Id_Clienta, CAST(GETDATE() AS DATE), @Numero_Slot, 1)
+                                VALUES (@Id_Clienta, TRY_CONVERT(DATE, @Fecha_Sello, 23), @Numero_Slot, 1)
                             `);
                     }
                 }
@@ -3506,13 +3538,15 @@ const ejecutarRecordatorios24hs = async () => {
         }
         const textoBase = resultPlantilla.recordset[0].Texto_Mensaje;
 
-        const resultTurnos = await pool.request().query(`
+        const resultTurnos = await pool.request()
+            .input('Hoy', sql.VarChar(10), obtenerHoyArgentinaISO())
+            .query(`
             SELECT t.Id_Turno, c.Nombre AS Nombre_Clienta, c.Telefono, s.Nombre AS Nombre_Servicio, e.Nombre_Ap AS Nombre_Empleada, t.Fecha_Hora
             FROM Turno t
             INNER JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
             INNER JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
             LEFT JOIN Empleada e ON t.Id_Empleada = e.Id_Empleada
-            WHERE CAST(t.Fecha_Hora AS DATE) = CAST(DATEADD(day, 1, GETDATE()) AS DATE)
+            WHERE CAST(t.Fecha_Hora AS DATE) = DATEADD(day, 1, TRY_CONVERT(DATE, @Hoy, 23))
             AND t.Estado = 'Pendiente'
             ORDER BY t.Fecha_Hora ASC
         `);
@@ -3575,18 +3609,20 @@ const ejecutarRetorno15Dias = async () => {
         const textoBase = resultPlantilla.recordset[0].Texto_Mensaje;
 
         // Considera tanto 'Pagado' (estado al cobrar turno) como 'Completado', y evita enviar si la clienta ya tiene un turno posterior o futuro agendado
-        const resultTurnos = await pool.request().query(`
+        const resultTurnos = await pool.request()
+            .input('Hoy', sql.VarChar(10), obtenerHoyArgentinaISO())
+            .query(`
             SELECT c.Id_Clienta, c.Telefono, c.Nombre AS Nombre_Clienta, MAX(s.Nombre) AS Nombre_Servicio
             FROM Turno t
             INNER JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
             INNER JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
-            WHERE CAST(t.Fecha_Hora AS DATE) = CAST(DATEADD(day, -15, GETDATE()) AS DATE)
+            WHERE CAST(t.Fecha_Hora AS DATE) = DATEADD(day, -15, TRY_CONVERT(DATE, @Hoy, 23))
             AND t.Estado IN ('Completado', 'Pagado')
             AND NOT EXISTS (
                 SELECT 1 FROM Turno t2
                 WHERE t2.Id_Clienta = t.Id_Clienta
                 AND t2.Estado != 'Cancelado'
-                AND CAST(t2.Fecha_Hora AS DATE) > CAST(DATEADD(day, -15, GETDATE()) AS DATE)
+                AND CAST(t2.Fecha_Hora AS DATE) > DATEADD(day, -15, TRY_CONVERT(DATE, @Hoy, 23))
             )
             GROUP BY c.Id_Clienta, c.Telefono, c.Nombre
         `);
@@ -3640,14 +3676,16 @@ const ejecutarAvisoEmpleadas = async () => {
         }
         const textoBase = resultPlantilla.recordset[0].Texto_Mensaje;
 
-        const resultTurnos = await pool.request().query(`
+        const resultTurnos = await pool.request()
+            .input('Hoy', sql.VarChar(10), obtenerHoyArgentinaISO())
+            .query(`
             SELECT e.Id_Empleada, e.Nombre_Ap AS Nombre_Empleada, e.Telefono, c.Nombre + ' ' + ISNULL(c.Apellido, '') AS Nombre_Clienta, 
                    s.Nombre AS Nombre_Servicio, t.Fecha_Hora
             FROM Turno t
             INNER JOIN Empleada e ON t.Id_Empleada = e.Id_Empleada 
             INNER JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
             INNER JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
-            WHERE CAST(t.Fecha_Hora AS DATE) = CAST(DATEADD(day, 1, GETDATE()) AS DATE)
+            WHERE CAST(t.Fecha_Hora AS DATE) = DATEADD(day, 1, TRY_CONVERT(DATE, @Hoy, 23))
             AND t.Estado = 'Pendiente'
             ORDER BY e.Id_Empleada, t.Fecha_Hora
         `);
@@ -3837,10 +3875,15 @@ app.get('/api/alertas', verificarNoEmpleada, async (req, res) => {
         let pool = await sql.connect(dbConfig);
         await asegurarTablaAlertas(pool);
 
+        const ahoraAlertasSQL = obtenerAhoraArgentinaSQL();
+
         // A) Alertas Automáticas: Turnos sin cobrar (últimos 7 días)
         //    - Días anteriores (hasta 7 días atrás) -> Prioridad Alta
         //    - Hoy, finalizados hace >= 2 horas -> Prioridad Media
-        const resTurnosImpagos = await pool.request().query(`
+        const resTurnosImpagos = await pool.request()
+            .input('Ahora', sql.VarChar(19), ahoraAlertasSQL)
+            .query(`
+            DECLARE @AhoraDT DATETIME = CONVERT(DATETIME, @Ahora, 120);
             SELECT
                 t.Id_Turno,
                 t.Id_Clienta,
@@ -3857,29 +3900,32 @@ app.get('/api/alertas', verificarNoEmpleada, async (req, res) => {
                 ISNULL(t.Sena_Monto, 0) AS Sena_Monto,
                 t.Comentario_Admin,
                 CASE
-                    WHEN CAST(t.Fecha_Hora AS DATE) < CAST(GETDATE() AS DATE) THEN 'Alta'
+                    WHEN CAST(t.Fecha_Hora AS DATE) < CAST(@AhoraDT AS DATE) THEN 'Alta'
                     ELSE 'Media'
                 END AS Prioridad,
-                DATEDIFF(MINUTE, COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora)), GETDATE()) AS Minutos_Atraso
+                DATEDIFF(MINUTE, COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora)), @AhoraDT) AS Minutos_Atraso
             FROM Turno t
             JOIN Clienta c ON t.Id_Clienta = c.Id_Clienta
             JOIN Servicio s ON t.Id_Servicio = s.Id_Servicio
             LEFT JOIN Area a ON s.Id_Area = a.Id_Area
             JOIN Empleada e ON t.Id_Empleada = e.Id_Empleada
             WHERE t.Estado IN ('Pendiente', 'En progreso')
-              AND CAST(t.Fecha_Hora AS DATE) >= CAST(DATEADD(DAY, -7, GETDATE()) AS DATE)
+              AND CAST(t.Fecha_Hora AS DATE) >= CAST(DATEADD(DAY, -7, @AhoraDT) AS DATE)
               AND (
-                  CAST(t.Fecha_Hora AS DATE) < CAST(GETDATE() AS DATE)
+                  CAST(t.Fecha_Hora AS DATE) < CAST(@AhoraDT AS DATE)
                   OR (
-                      CAST(t.Fecha_Hora AS DATE) = CAST(GETDATE() AS DATE)
-                      AND DATEADD(MINUTE, 120, COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora))) <= GETDATE()
+                      CAST(t.Fecha_Hora AS DATE) = CAST(@AhoraDT AS DATE)
+                      AND DATEADD(MINUTE, 120, COALESCE(t.Fecha_Hora_Fin, DATEADD(MINUTE, ISNULL(s.Duracion_Minutos, 30), t.Fecha_Hora))) <= @AhoraDT
                   )
               )
             ORDER BY t.Fecha_Hora ASC
         `);
 
         // B) Alertas Manuales por Fecha ya disparadas
-        const resManualesFecha = await pool.request().query(`
+        const resManualesFecha = await pool.request()
+            .input('Ahora', sql.VarChar(19), ahoraAlertasSQL)
+            .query(`
+            DECLARE @AhoraDT DATETIME = CONVERT(DATETIME, @Ahora, 120);
             SELECT
                 a.Id_Alerta, a.Tipo, a.Id_Clienta, a.Titulo, a.Descripcion,
                 a.Prioridad, a.Fecha_Disparo, a.Repeticion, a.Dias_Semana,
@@ -3887,12 +3933,15 @@ app.get('/api/alertas', verificarNoEmpleada, async (req, res) => {
             FROM Alerta a
             WHERE a.Estado = 'Activa'
               AND a.Tipo = 'Fecha'
-              AND (a.Fecha_Disparo IS NULL OR a.Fecha_Disparo <= GETDATE())
+              AND (a.Fecha_Disparo IS NULL OR a.Fecha_Disparo <= @AhoraDT)
             ORDER BY ISNULL(a.Fecha_Disparo, a.Fecha_Creacion) ASC
         `);
 
         // C) Alertas Manuales por Clienta activas cuando la clienta tiene turno hoy o un turno impago reciente (7 días)
-        const resManualesClienta = await pool.request().query(`
+        const resManualesClienta = await pool.request()
+            .input('Ahora', sql.VarChar(19), ahoraAlertasSQL)
+            .query(`
+            DECLARE @AhoraDT DATETIME = CONVERT(DATETIME, @Ahora, 120);
             SELECT
                 a.Id_Alerta, a.Tipo, a.Id_Clienta,
                 c.Nombre + ' ' + c.Apellido AS Nombre_Clienta,
@@ -3921,15 +3970,15 @@ app.get('/api/alertas', verificarNoEmpleada, async (req, res) => {
                 WHERE t.Id_Clienta = a.Id_Clienta
                   AND t.Estado != 'Cancelado'
                   AND (
-                      CAST(t.Fecha_Hora AS DATE) = CAST(GETDATE() AS DATE)
+                      CAST(t.Fecha_Hora AS DATE) = CAST(@AhoraDT AS DATE)
                       OR (
                           t.Estado IN ('Pendiente', 'En progreso')
-                          AND CAST(t.Fecha_Hora AS DATE) >= CAST(DATEADD(DAY, -7, GETDATE()) AS DATE)
-                          AND CAST(t.Fecha_Hora AS DATE) < CAST(GETDATE() AS DATE)
+                          AND CAST(t.Fecha_Hora AS DATE) >= CAST(DATEADD(DAY, -7, @AhoraDT) AS DATE)
+                          AND CAST(t.Fecha_Hora AS DATE) < CAST(@AhoraDT AS DATE)
                       )
                   )
                 ORDER BY
-                    CASE WHEN CAST(t.Fecha_Hora AS DATE) = CAST(GETDATE() AS DATE) THEN 0 ELSE 1 END,
+                    CASE WHEN CAST(t.Fecha_Hora AS DATE) = CAST(@AhoraDT AS DATE) THEN 0 ELSE 1 END,
                     t.Fecha_Hora ASC
             ) turnoRel
             WHERE a.Estado = 'Activa'
@@ -4045,7 +4094,7 @@ app.get('/api/alertas/todas', verificarNoEmpleada, async (req, res) => {
         let pool = await sql.connect(dbConfig);
         await asegurarTablaAlertas(pool);
 
-        const request = pool.request();
+        const request = pool.request().input('Ahora', sql.VarChar(19), obtenerAhoraArgentinaSQL());
         let whereClauses = ['1=1'];
 
         if (estado === 'activas') {
@@ -4060,6 +4109,7 @@ app.get('/api/alertas/todas', verificarNoEmpleada, async (req, res) => {
         }
 
         const result = await request.query(`
+            DECLARE @AhoraDT DATETIME = CONVERT(DATETIME, @Ahora, 120);
             SELECT
                 a.Id_Alerta, a.Tipo, a.Id_Clienta,
                 CASE WHEN c.Id_Clienta IS NOT NULL THEN c.Nombre + ' ' + c.Apellido ELSE NULL END AS Nombre_Clienta,
@@ -4068,7 +4118,7 @@ app.get('/api/alertas/todas', verificarNoEmpleada, async (req, res) => {
                 a.Estado, a.Creada_Por, a.Fecha_Creacion, a.Fecha_Resolucion,
                 CASE
                     WHEN a.Estado = 'Resuelta' THEN 'Resuelta'
-                    WHEN a.Tipo = 'Fecha' AND a.Fecha_Disparo IS NOT NULL AND a.Fecha_Disparo > GETDATE() THEN 'Programada'
+                    WHEN a.Tipo = 'Fecha' AND a.Fecha_Disparo IS NOT NULL AND a.Fecha_Disparo > @AhoraDT THEN 'Programada'
                     WHEN a.Tipo = 'Clienta' THEN 'En espera (próximo turno)'
                     ELSE 'Activa'
                 END AS Situacion
@@ -4156,8 +4206,9 @@ app.post('/api/alertas', verificarNoEmpleada, async (req, res) => {
             .input('Repeticion', sql.VarChar(20), repeticionFinal)
             .input('Dias_Semana', sql.VarChar(20), diasSemanaFinal)
             .input('Creada_Por', sql.VarChar(100), String(creadaPor).slice(0, 100))
+            .input('Ahora', sql.VarChar(19), obtenerAhoraArgentinaSQL())
             .query(`
-                INSERT INTO Alerta (Tipo, Id_Clienta, Titulo, Descripcion, Prioridad, Fecha_Disparo, Repeticion, Dias_Semana, Estado, Creada_Por)
+                INSERT INTO Alerta (Tipo, Id_Clienta, Titulo, Descripcion, Prioridad, Fecha_Disparo, Repeticion, Dias_Semana, Estado, Creada_Por, Fecha_Creacion)
                 OUTPUT INSERTED.Id_Alerta
                 VALUES (
                     @Tipo,
@@ -4168,12 +4219,13 @@ app.post('/api/alertas', verificarNoEmpleada, async (req, res) => {
                     CASE
                         WHEN @Tipo = 'Clienta' THEN NULL
                         WHEN @Fecha_Disparo IS NOT NULL THEN TRY_CONVERT(DATETIME, @Fecha_Disparo, 126)
-                        ELSE GETDATE()
+                        ELSE CONVERT(DATETIME, @Ahora, 120)
                     END,
                     @Repeticion,
                     @Dias_Semana,
                     'Activa',
-                    @Creada_Por
+                    @Creada_Por,
+                    CONVERT(DATETIME, @Ahora, 120)
                 )
             `);
 
@@ -4229,6 +4281,7 @@ app.put('/api/alertas/:id', verificarNoEmpleada, async (req, res) => {
             .input('Fecha_Disparo', sql.VarChar(30), fechaIso)
             .input('Repeticion', sql.VarChar(20), repeticionFinal)
             .input('Dias_Semana', sql.VarChar(20), diasSemanaFinal)
+            .input('Ahora', sql.VarChar(19), obtenerAhoraArgentinaSQL())
             .query(`
                 UPDATE Alerta
                 SET Tipo = @Tipo,
@@ -4239,7 +4292,7 @@ app.put('/api/alertas/:id', verificarNoEmpleada, async (req, res) => {
                     Fecha_Disparo = CASE
                         WHEN @Tipo = 'Clienta' THEN NULL
                         WHEN @Fecha_Disparo IS NOT NULL THEN TRY_CONVERT(DATETIME, @Fecha_Disparo, 126)
-                        ELSE ISNULL(Fecha_Disparo, GETDATE())
+                        ELSE ISNULL(Fecha_Disparo, CONVERT(DATETIME, @Ahora, 120))
                     END,
                     Repeticion = @Repeticion,
                     Dias_Semana = @Dias_Semana
@@ -4267,10 +4320,12 @@ app.put('/api/alertas/:id/resolver', verificarNoEmpleada, async (req, res) => {
         let pool = await sql.connect(dbConfig);
         await asegurarTablaAlertas(pool);
 
+        const ahoraResolverSQL = obtenerAhoraArgentinaSQL();
         const actualRes = await pool.request()
             .input('Id_Alerta', sql.Int, idAlerta)
+            .input('Ahora', sql.VarChar(19), ahoraResolverSQL)
             .query(`
-                SELECT Id_Alerta, Tipo, Fecha_Disparo, ISNULL(Repeticion, 'Ninguna') AS Repeticion, Dias_Semana, GETDATE() AS Ahora
+                SELECT Id_Alerta, Tipo, Fecha_Disparo, ISNULL(Repeticion, 'Ninguna') AS Repeticion, Dias_Semana, CONVERT(DATETIME, @Ahora, 120) AS Ahora
                 FROM Alerta
                 WHERE Id_Alerta = @Id_Alerta
             `);
@@ -4313,9 +4368,10 @@ app.put('/api/alertas/:id/resolver', verificarNoEmpleada, async (req, res) => {
 
         await pool.request()
             .input('Id_Alerta', sql.Int, idAlerta)
+            .input('Ahora', sql.VarChar(19), ahoraResolverSQL)
             .query(`
                 UPDATE Alerta
-                SET Estado = 'Resuelta', Fecha_Resolucion = GETDATE()
+                SET Estado = 'Resuelta', Fecha_Resolucion = CONVERT(DATETIME, @Ahora, 120)
                 WHERE Id_Alerta = @Id_Alerta
             `);
 
