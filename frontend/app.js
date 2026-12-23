@@ -86,40 +86,455 @@ function pedirConfirmacion(mensaje, opciones = {}) {
     });
 }
 
-// --- Seguridad y Autenticación ---
+// --- Seguridad, Almacenamiento de Sesión y Renovación Automática ---
+const UMBRAL_AVISO_EXPIRACION_MS = 60 * 60 * 1000; // 1 hora antes de vencer
+const MAX_TIMEOUT_SEGURO_MS = 2147483647; // Límite de 32 bits de setTimeout (~24.8 días)
+
+let appInicializada = false;
+let sesionExpiradaMostrada = false;
+let usuarioPrevioSesion = '';
+let rolPrevioSesion = null;
+let tokenAvisoPospuesto = null;
+let timeoutAvisoSesion = null;
+let timeoutExpiracionSesion = null;
+let intervaloVigilanciaSesion = null;
+
+function obtenerTokenSesion() {
+    return window.localStorage.getItem('emme_token') || window.sessionStorage.getItem('emme_token');
+}
+
+function obtenerRolSesion() {
+    return window.localStorage.getItem('emme_rol') || window.sessionStorage.getItem('emme_rol');
+}
+
+function decodificarPayloadJWT(token) {
+    if (!token || typeof token !== 'string') return null;
+    try {
+        const partes = token.split('.');
+        if (partes.length !== 3) return null;
+        const base64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');
+        const jsonPayload = decodeURIComponent(
+            atob(base64)
+                .split('')
+                .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+                .join('')
+        );
+        return JSON.parse(jsonPayload);
+    } catch (e) {
+        return null;
+    }
+}
+
+function esSesionRecordada() {
+    if (window.localStorage.getItem('emme_recordarme') === 'true') return true;
+    const tokenPersistente = window.localStorage.getItem('emme_token');
+    if (tokenPersistente) {
+        const payload = decodificarPayloadJWT(tokenPersistente);
+        if (payload && typeof payload.recordarme === 'boolean') {
+            return payload.recordarme;
+        }
+        return true;
+    }
+    return false;
+}
+
+function guardarSesionActiva({ token, rol, recordarme, username }) {
+    const payload = decodificarPayloadJWT(token);
+    const usarPersistente = (typeof recordarme === 'boolean')
+        ? recordarme
+        : (payload && typeof payload.recordarme === 'boolean' ? payload.recordarme : esSesionRecordada());
+
+    const rolFinal = rol || payload?.rol || obtenerRolSesion() || '';
+    const usuarioFinal = username || payload?.username || '';
+
+    if (usarPersistente) {
+        window.sessionStorage.removeItem('emme_token');
+        window.sessionStorage.removeItem('emme_rol');
+        window.sessionStorage.removeItem('emme_ultimo_usuario');
+
+        window.localStorage.setItem('emme_token', token);
+        if (rolFinal) window.localStorage.setItem('emme_rol', rolFinal);
+        window.localStorage.setItem('emme_recordarme', 'true');
+        if (usuarioFinal) window.localStorage.setItem('emme_ultimo_usuario', usuarioFinal);
+    } else {
+        window.localStorage.removeItem('emme_token');
+        window.localStorage.removeItem('emme_rol');
+        window.localStorage.removeItem('emme_recordarme');
+
+        window.sessionStorage.setItem('emme_token', token);
+        if (rolFinal) window.sessionStorage.setItem('emme_rol', rolFinal);
+        if (usuarioFinal) window.sessionStorage.setItem('emme_ultimo_usuario', usuarioFinal);
+    }
+
+    sesionExpiradaMostrada = false;
+    tokenAvisoPospuesto = null;
+    cerrarModalExtenderSesion();
+    programarVigilanciaSesion();
+}
+
+function limpiarCredencialesToken() {
+    window.localStorage.removeItem('emme_token');
+    window.localStorage.removeItem('emme_rol');
+    window.localStorage.removeItem('emme_recordarme');
+    window.sessionStorage.removeItem('emme_token');
+    window.sessionStorage.removeItem('emme_rol');
+}
+
+function detenerVigilanciaSesion() {
+    if (timeoutAvisoSesion) {
+        clearTimeout(timeoutAvisoSesion);
+        timeoutAvisoSesion = null;
+    }
+    if (timeoutExpiracionSesion) {
+        clearTimeout(timeoutExpiracionSesion);
+        timeoutExpiracionSesion = null;
+    }
+    if (intervaloVigilanciaSesion) {
+        clearInterval(intervaloVigilanciaSesion);
+        intervaloVigilanciaSesion = null;
+    }
+}
+
+function cerrarModalExtenderSesion() {
+    const modal = document.getElementById('modalExtenderSesion');
+    if (modal) modal.classList.remove('active');
+}
+
+function mostrarModalExtenderSesion(msRestantes) {
+    const modal = document.getElementById('modalExtenderSesion');
+    const texto = document.getElementById('textoExtenderSesion');
+    if (!modal) return;
+
+    const minutos = Math.max(1, Math.ceil(msRestantes / 60000));
+    if (texto) {
+        texto.textContent = minutos <= 1
+            ? 'Tu sesión finalizará en menos de 1 minuto. ¿Querés extenderla ahora para seguir trabajando sin interrupciones?'
+            : `Tu sesión finalizará en ${minutos} minutos. ¿Querés extenderla para seguir trabajando sin interrupciones?`;
+    }
+    modal.classList.add('active');
+}
+
+function posponerAvisoExtenderSesion() {
+    tokenAvisoPospuesto = obtenerTokenSesion();
+    cerrarModalExtenderSesion();
+}
+
+async function extenderSesionActiva() {
+    const token = obtenerTokenSesion();
+    if (!token) {
+        manejarSesionExpirada();
+        return;
+    }
+
+    const btn = document.getElementById('btnConfirmarExtenderSesion');
+    const textoOriginal = btn ? btn.textContent : 'Extender sesión';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Extendiendo...';
+    }
+
+    try {
+        const recordarmeActual = esSesionRecordada();
+        const respuesta = await fetch('/api/auth/refresh', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ recordarme: recordarmeActual })
+        });
+
+        if (respuesta.status === 401) {
+            manejarSesionExpirada();
+            return;
+        }
+
+        const datos = await respuesta.json();
+        if (respuesta.ok && datos.token) {
+            guardarSesionActiva({
+                token: datos.token,
+                rol: datos.rol,
+                recordarme: Boolean(datos.recordarme),
+                username: datos.username
+            });
+            mostrarNotificacion(
+                datos.recordarme
+                    ? "¡Sesión extendida por 30 días más!"
+                    : "¡Sesión extendida por 12 horas más!",
+                "success"
+            );
+        } else {
+            mostrarNotificacion(datos.error || "No se pudo extender la sesión.", "error");
+        }
+    } catch (error) {
+        console.error("Error extendiendo sesión:", error);
+        mostrarNotificacion("Error de conexión al intentar extender la sesión.", "error");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = textoOriginal;
+        }
+    }
+}
+
+function verificarEstadoSesion() {
+    const token = obtenerTokenSesion();
+    if (!token) {
+        if (appInicializada && !sesionExpiradaMostrada) {
+            manejarSesionExpirada();
+        }
+        return;
+    }
+
+    const payload = decodificarPayloadJWT(token);
+    if (!payload || !payload.exp) {
+        manejarSesionExpirada();
+        return;
+    }
+
+    const msRestantes = (payload.exp * 1000) - Date.now();
+    if (msRestantes <= 0) {
+        manejarSesionExpirada();
+        return;
+    }
+
+    if (msRestantes <= UMBRAL_AVISO_EXPIRACION_MS) {
+        if (tokenAvisoPospuesto !== token) {
+            mostrarModalExtenderSesion(msRestantes);
+        }
+    } else {
+        cerrarModalExtenderSesion();
+    }
+}
+
+function programarVigilanciaSesion() {
+    detenerVigilanciaSesion();
+    const token = obtenerTokenSesion();
+    if (!token) return;
+
+    const payload = decodificarPayloadJWT(token);
+    if (!payload || !payload.exp) {
+        manejarSesionExpirada();
+        return;
+    }
+
+    const msRestantes = (payload.exp * 1000) - Date.now();
+    if (msRestantes <= 0) {
+        manejarSesionExpirada();
+        return;
+    }
+
+    const msHastaAviso = msRestantes - UMBRAL_AVISO_EXPIRACION_MS;
+    if (msHastaAviso <= 0) {
+        verificarEstadoSesion();
+    } else {
+        timeoutAvisoSesion = setTimeout(() => {
+            verificarEstadoSesion();
+        }, Math.min(msHastaAviso + 250, MAX_TIMEOUT_SEGURO_MS));
+    }
+
+    timeoutExpiracionSesion = setTimeout(() => {
+        verificarEstadoSesion();
+    }, Math.min(msRestantes + 250, MAX_TIMEOUT_SEGURO_MS));
+
+    // Chequeo periódico liviano (actualiza los minutos del modal y detecta suspensión de PC)
+    intervaloVigilanciaSesion = setInterval(verificarEstadoSesion, 30000);
+}
+
+function manejarSesionExpirada(mensajePersonalizado) {
+    if (sesionExpiradaMostrada) return;
+    sesionExpiradaMostrada = true;
+
+    const tokenViejo = obtenerTokenSesion();
+    const payloadViejo = decodificarPayloadJWT(tokenViejo);
+    const recordarmePrevio = esSesionRecordada();
+
+    usuarioPrevioSesion = payloadViejo?.username
+        || window.sessionStorage.getItem('emme_ultimo_usuario')
+        || window.localStorage.getItem('emme_ultimo_usuario')
+        || '';
+    rolPrevioSesion = payloadViejo?.rol || obtenerRolSesion() || null;
+
+    detenerVigilanciaSesion();
+    cerrarModalExtenderSesion();
+    if (typeof intervaloRefrescoAlertas !== 'undefined' && intervaloRefrescoAlertas) {
+        clearInterval(intervaloRefrescoAlertas);
+    }
+    limpiarCredencialesToken();
+
+    const pantallaLogin = document.getElementById('pantallaLogin');
+    const avisoExpirada = document.getElementById('avisoSesionExpirada');
+    const inputUsuario = document.getElementById('loginUsuario');
+    const inputPassword = document.getElementById('loginPassword');
+    const checkRecordarme = document.getElementById('loginRecordarme');
+
+    if (avisoExpirada) {
+        avisoExpirada.textContent = mensajePersonalizado || (
+            appInicializada
+                ? 'Tu sesión expiró. Ingresá tu contraseña para continuar donde estabas.'
+                : 'Tu sesión anterior expiró. Iniciá sesión nuevamente.'
+        );
+        avisoExpirada.style.display = 'block';
+    }
+
+    if (inputUsuario && usuarioPrevioSesion) {
+        inputUsuario.value = usuarioPrevioSesion;
+    }
+    if (inputPassword) {
+        inputPassword.value = '';
+    }
+    if (checkRecordarme) {
+        checkRecordarme.checked = Boolean(recordarmePrevio);
+    }
+
+    if (pantallaLogin) {
+        pantallaLogin.style.display = 'flex';
+        pantallaLogin.style.opacity = '1';
+    }
+
+    setTimeout(() => {
+        if (usuarioPrevioSesion && inputPassword) {
+            inputPassword.focus();
+        } else if (inputUsuario) {
+            inputUsuario.focus();
+        }
+    }, 80);
+}
+
+// Interceptor global de fetch para inyectar el JWT y detectar vencimiento (HTTP 401)
+(function instalarInterceptorFetchAutenticacion() {
+    const fetchNativo = window.fetch.bind(window);
+    window.fetch = async function(input, init = {}) {
+        const urlStr = typeof input === 'string'
+            ? input
+            : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
+
+        const esRutaApi = urlStr.startsWith('/api/') || urlStr.includes('/api/');
+        const esRutaPublicaAuth = urlStr.includes('/api/auth/login') || urlStr.includes('/api/auth/register');
+
+        let opciones = init ? { ...init } : {};
+        if (esRutaApi && !esRutaPublicaAuth) {
+            const tokenActual = obtenerTokenSesion();
+            if (tokenActual) {
+                const headersExistentes = new Headers(
+                    opciones.headers || (input instanceof Request ? input.headers : undefined) || {}
+                );
+                if (!headersExistentes.has('Authorization') && !headersExistentes.has('x-access-token')) {
+                    headersExistentes.set('Authorization', `Bearer ${tokenActual}`);
+                }
+                opciones.headers = headersExistentes;
+            }
+        }
+
+        const respuesta = await fetchNativo(input, opciones);
+
+        if (esRutaApi && !esRutaPublicaAuth && respuesta.status === 401) {
+            manejarSesionExpirada();
+        }
+
+        return respuesta;
+    };
+})();
+
+// Revalidar estado inmediatamente al volver a la pestaña o despertar el dispositivo
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && obtenerTokenSesion()) {
+        verificarEstadoSesion();
+    }
+});
+window.addEventListener('focus', () => {
+    if (obtenerTokenSesion()) {
+        verificarEstadoSesion();
+    }
+});
+
+async function validarSesionConServidor() {
+    const token = obtenerTokenSesion();
+    if (!token) return false;
+    try {
+        const respuesta = await fetch('/api/auth/perfil', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (respuesta.status === 401 || respuesta.status === 404) {
+            manejarSesionExpirada('Tu sesión caducó o el usuario ya no está activo. Iniciá sesión nuevamente.');
+            return false;
+        }
+        return respuesta.ok;
+    } catch (e) {
+        console.warn('No se pudo validar la sesión en segundo plano:', e);
+        return true;
+    }
+}
+
 async function iniciarSesion() {
-    const inputUsuario = document.getElementById('loginUsuario').value.trim();
-    const inputPassword = document.getElementById('loginPassword').value.trim();
-    const btn = event.currentTarget;
+    const inputUsuarioEl = document.getElementById('loginUsuario');
+    const inputPasswordEl = document.getElementById('loginPassword');
+    const checkRecordarmeEl = document.getElementById('loginRecordarme');
+    const btn = document.getElementById('btnIniciarSesion') || (typeof event !== 'undefined' ? event?.currentTarget : null);
+
+    const inputUsuario = (inputUsuarioEl?.value || '').trim();
+    const inputPassword = (inputPasswordEl?.value || '').trim();
+    const recordarme = Boolean(checkRecordarmeEl?.checked);
 
     if (!inputUsuario || !inputPassword) {
         mostrarNotificacion("Completá todos los campos", "warning");
         return;
     }
 
-    const textoOriginal = btn.textContent;
-    btn.textContent = 'Verificando...';
-    btn.style.opacity = '0.7';
+    const textoOriginal = btn ? btn.textContent : 'Ingresar';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Verificando...';
+        btn.style.opacity = '0.7';
+    }
 
     try {
         const respuesta = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ Username: inputUsuario, Password: inputPassword })
+            body: JSON.stringify({
+                Username: inputUsuario,
+                Password: inputPassword,
+                recordarme
+            })
         });
 
         const datos = await respuesta.json();
 
         if (respuesta.ok) {
-            localStorage.setItem('emme_token', datos.token);
-            localStorage.setItem('emme_rol', datos.rol);
-            
-            mostrarNotificacion("¡Bienvenida al sistema!", "success");
+            const mismoUsuarioRenovando = appInicializada
+                && (!rolPrevioSesion || rolPrevioSesion === datos.rol)
+                && (!usuarioPrevioSesion || usuarioPrevioSesion.toLowerCase() === inputUsuario.toLowerCase());
 
-            setTimeout(() => {
-                window.location.reload();
-            }, 800);
+            guardarSesionActiva({
+                token: datos.token,
+                rol: datos.rol,
+                recordarme: Boolean(datos.recordarme),
+                username: datos.username || inputUsuario
+            });
 
+            const avisoExpirada = document.getElementById('avisoSesionExpirada');
+            if (avisoExpirada) avisoExpirada.style.display = 'none';
+
+            if (mismoUsuarioRenovando) {
+                // Renovación en caliente: ocultamos el login sin recargar la página para no perder formularios abiertos
+                const pantallaLogin = document.getElementById('pantallaLogin');
+                if (pantallaLogin) pantallaLogin.style.display = 'none';
+                if (inputPasswordEl) inputPasswordEl.value = '';
+                usuarioPrevioSesion = datos.username || inputUsuario;
+                rolPrevioSesion = datos.rol;
+
+                if (datos.rol !== 'Empleada' && typeof inicializarSistemaAlertas === 'function') {
+                    inicializarSistemaAlertas();
+                }
+
+                mostrarNotificacion("¡Sesión renovada! Podés continuar donde estabas.", "success");
+            } else {
+                mostrarNotificacion("¡Bienvenida al sistema!", "success");
+                setTimeout(() => {
+                    window.location.reload();
+                }, 600);
+            }
         } else {
             mostrarNotificacion(datos.error || "Error al iniciar sesión", "error");
         }
@@ -127,8 +542,11 @@ async function iniciarSesion() {
         console.error("Error:", error);
         mostrarNotificacion("Error de conexión con el servidor", "error");
     } finally {
-        btn.textContent = textoOriginal;
-        btn.style.opacity = '1';
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = textoOriginal;
+            btn.style.opacity = '1';
+        }
     }
 }
 
@@ -229,9 +647,11 @@ function aplicarPermisos(rol) {
 }
 
 function cerrarSesion() {
-    localStorage.removeItem('emme_token');
-    localStorage.removeItem('emme_rol');
-    localStorage.removeItem('emme_seccion_activa');
+    detenerVigilanciaSesion();
+    limpiarCredencialesToken();
+    window.localStorage.removeItem('emme_seccion_activa');
+    window.localStorage.removeItem('emme_ultimo_usuario');
+    window.sessionStorage.removeItem('emme_ultimo_usuario');
     window.location.reload(); 
 }
 
@@ -250,17 +670,34 @@ document.querySelectorAll('.menu-item').forEach(item => {
 // ==========================================================================
 
 window.addEventListener('DOMContentLoaded', async () => {
-    // 2.1. CHEQUEO DE SEGURIDAD
-    const token = localStorage.getItem('emme_token');
-    const rol = localStorage.getItem('emme_rol');
+    // 2.1. CHEQUEO DE SEGURIDAD Y VALIDEZ DEL TOKEN
+    const token = obtenerTokenSesion();
+    const rol = obtenerRolSesion();
     const pantallaLogin = document.getElementById('pantallaLogin');
+    const checkRecordarme = document.getElementById('loginRecordarme');
+    if (checkRecordarme) checkRecordarme.checked = false;
 
     if (!token || !rol) {
+        limpiarCredencialesToken();
         pantallaLogin.style.display = 'flex';
         pantallaLogin.style.opacity = '1';
     } else {
+        const payload = decodificarPayloadJWT(token);
+        const tokenExpirado = !payload || !payload.exp || (payload.exp * 1000) <= Date.now();
+
+        if (tokenExpirado) {
+            manejarSesionExpirada('Tu sesión anterior expiró. Iniciá sesión nuevamente.');
+            return;
+        }
+
         pantallaLogin.style.display = 'none';
+        appInicializada = true;
+        usuarioPrevioSesion = payload.username || '';
+        rolPrevioSesion = rol;
+
         aplicarPermisos(rol);
+        programarVigilanciaSesion();
+        validarSesionConServidor();
         
         // 2.2. CARGA DE DATOS BASE
         cargarClientas();
@@ -526,7 +963,7 @@ function actualizarCabecera(ruta) {
 botonesMenu.forEach(boton => {
     boton.addEventListener('click', () => {
         const opcionSeleccionada = boton.textContent.trim();
-        const rolActualMenu = localStorage.getItem('emme_rol');
+        const rolActualMenu = obtenerRolSesion();
         if (rolActualMenu === 'Empleada' && ['Clientas', 'Empleados', 'Empleadas', 'Gastos', 'Ingresos'].includes(opcionSeleccionada)) {
             const btnTurnos = Array.from(botonesMenu).find(b => b.textContent.trim() === 'Turnos');
             if (btnTurnos && btnTurnos !== boton) btnTurnos.click();
@@ -601,7 +1038,7 @@ botonesMenu.forEach(boton => {
             
         } else if (opcionSeleccionada === 'Configuración') {
             if(seccionConfiguracion) seccionConfiguracion.style.display = 'block';
-            const rolActual = localStorage.getItem('emme_rol');
+            const rolActual = obtenerRolSesion();
             if (rolActual === 'Empleada') {
                 tituloHeader.textContent = 'Mi Perfil y Seguridad';
                 cambiarVistaConfig('perfil');
@@ -765,7 +1202,7 @@ function abrirModalTurno() {
 }
 
 async function abrirModalTurnoDesdeGrilla({ fecha, hora, idEmpleada = '' } = {}) {
-    const rolActual = localStorage.getItem('emme_rol');
+    const rolActual = obtenerRolSesion();
     if (rolActual === 'Empleada') return;
 
     abrirModalTurno();
@@ -1439,7 +1876,7 @@ async function actualizarGrillaDiaria() {
 
         fila.querySelectorAll('.agenda-celda').forEach(celda => {
             celda.addEventListener('click', (e) => {
-                if (localStorage.getItem('emme_rol') === 'Empleada') return;
+                if (obtenerRolSesion() === 'Empleada') return;
                 if (e.target.closest('.turno-card') || celda.dataset.ocupado === 'true') return;
                 abrirModalTurnoDesdeGrilla({
                     fecha: inputFecha.value,
@@ -1601,8 +2038,8 @@ async function cargarTurnosSemana() {
     const inputFecha = document.getElementById('fechaAgendaInput');
     if (!inputFecha || !inputFecha.value) return;
 
-    const rolUsuario = localStorage.getItem('emme_rol');
-    const token = localStorage.getItem('emme_token');
+    const rolUsuario = obtenerRolSesion();
+    const token = obtenerTokenSesion();
     let idEmpleadaLogueada = null;
     
     if (token) {
@@ -1711,7 +2148,7 @@ async function cargarTurnosSemana() {
                         tarjeta.style.cursor = esRolEmpleada ? 'default' : 'pointer';
 
                         tarjeta.onclick = () => {
-                            if (localStorage.getItem('emme_rol') === 'Empleada') return;
+                            if (obtenerRolSesion() === 'Empleada') return;
                             const precioServicio = turno.Precio_Base || 0; 
                             const senaPagada = turno.Sena_Monto || 0;
                             abrirModalDetalleTurno(
@@ -1778,7 +2215,7 @@ function abrirModalTurnosAgrupados(turnos, fechaSlot = '', horaSlot = '') {
     const fechaTexto = fechaSlot || formatoFechaSQL(fechaObj);
     titulo.textContent = `Turnos de las ${horaTexto} hs`;
 
-    const esRolEmpleada = (localStorage.getItem('emme_rol') === 'Empleada');
+    const esRolEmpleada = (obtenerRolSesion() === 'Empleada');
 
     turnos.forEach(turno => {
         const tarjeta = document.createElement('div');
@@ -1790,7 +2227,7 @@ function abrirModalTurnosAgrupados(turnos, fechaSlot = '', horaSlot = '') {
         tarjeta.style.cursor = esRolEmpleada ? 'default' : 'pointer'; 
 
         tarjeta.onclick = () => {
-            if (localStorage.getItem('emme_rol') === 'Empleada') return;
+            if (obtenerRolSesion() === 'Empleada') return;
             modal.style.display = 'none'; 
             
             const precioServicio = turno.Precio_Base || 0; 
@@ -1835,7 +2272,7 @@ function abrirModalTurnosAgrupados(turnos, fechaSlot = '', horaSlot = '') {
         contenido.appendChild(tarjeta);
     });
 
-    if (localStorage.getItem('emme_rol') !== 'Empleada') {
+    if (obtenerRolSesion() !== 'Empleada') {
         const btnAgendarEnSlot = document.createElement('button');
         btnAgendarEnSlot.className = 'btn-primary';
         btnAgendarEnSlot.style.width = '100%';
@@ -1988,7 +2425,7 @@ function crearFilaSemanal(hora, fechasDiasSemana = {}, fechaHoy = '') {
 
     fila.querySelectorAll('.celda-semanal').forEach(celda => {
         celda.addEventListener('click', (e) => {
-            if (localStorage.getItem('emme_rol') === 'Empleada') return;
+            if (obtenerRolSesion() === 'Empleada') return;
             if (e.target.closest('.turno-card') || e.target.closest('button')) return;
             abrirModalTurnoDesdeGrilla({
                 fecha: celda.dataset.fecha,
@@ -2004,7 +2441,7 @@ async function cargarTurnosAgenda() {
     const inputFecha = document.getElementById('fechaAgendaInput');
     if (!inputFecha || !inputFecha.value) return;
 
-    const rolUsuario = localStorage.getItem('emme_rol');
+    const rolUsuario = obtenerRolSesion();
 
     try {
         const respuesta = await fetch(`/api/turnos/fecha/${inputFecha.value}`);
@@ -2049,7 +2486,7 @@ async function cargarTurnosAgenda() {
 
                 tarjeta.onclick = (e) => {
                     e.stopPropagation();
-                    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+                    if (obtenerRolSesion() === 'Empleada') return;
                     const precioServicio = turno.Precio_Base || 0; 
                     const senaPagada = turno.Sena_Monto || 0; 
                     abrirModalDetalleTurno(
@@ -2333,7 +2770,7 @@ if (modalDetalleTurno) {
 }
 
 function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBase, estado, color, sena = 0, comentarioAdmin = '', nombreArea = '', nombreEmpleada = '', idClienta = null) {
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         return;
     }
     precioBaseActual = parseFloat(precioBase) || 0;
@@ -2419,7 +2856,7 @@ function abrirModalDetalleTurno(idTurno, nombreClienta, nombreServicio, precioBa
     const btnActualizarSena = document.querySelector('button[onclick="guardarSenaIndependiente()"]');
     const btnEditar = document.getElementById('btnEditarDatosTurno');
     const btnCancelarT = document.getElementById('btnCancelarTurno');
-    const rolUsuario = localStorage.getItem('emme_rol');
+    const rolUsuario = obtenerRolSesion();
 
     estadoTurnoModalCobroActual = estado || 'Pendiente';
     resetearPagosCobroModoSimple();
@@ -2780,7 +3217,7 @@ async function cancelarTurnoDesdeModal() {
 }
 
 async function guardarDetallesTurno() {
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         mostrarNotificacion("No tienes permisos para guardar notas ni detalles.", "error");
         return;
     }
@@ -2802,7 +3239,7 @@ async function guardarDetallesTurno() {
     }
     
     try {
-        const token = localStorage.getItem('emme_token');
+        const token = obtenerTokenSesion();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -3358,7 +3795,7 @@ if (inputSenaDetalle) {
 }
 
 async function confirmarCobroTurno() {
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         mostrarNotificacion("No tienes permisos para cobrar turnos.", "error");
         return;
     }
@@ -3493,7 +3930,7 @@ async function confirmarCobroTurno() {
     };
 
     try {
-        const token = localStorage.getItem('emme_token');
+        const token = obtenerTokenSesion();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -3525,7 +3962,7 @@ async function confirmarCobroTurno() {
 }
 
 async function guardarSenaIndependiente() {
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         mostrarNotificacion("No tienes permisos para modificar señas.", "error");
         return;
     }
@@ -3539,7 +3976,7 @@ async function guardarSenaIndependiente() {
     if (!idTurno) return;
 
     try {
-        const token = localStorage.getItem('emme_token');
+        const token = obtenerTokenSesion();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -4494,7 +4931,7 @@ async function guardarEmpleada() {
             
             cerrarModalEmpleada();
             await cargarEmpleadas();
-            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+            if (obtenerRolSesion() !== 'Empleada') {
                 await inicializarAgendaDiaria();
             }
         } else {
@@ -4607,7 +5044,7 @@ async function eliminarEmpleada(id) {
         if (respuesta.ok) {
             mostrarNotificacion("Profesional dada de baja con éxito.", "success");
             await cargarEmpleadas();
-            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+            if (obtenerRolSesion() !== 'Empleada') {
                 await inicializarAgendaDiaria();
             }
         } else {
@@ -4753,7 +5190,7 @@ async function verDetalleSueldo(idEmpleada, nombre) {
     const modal = document.getElementById('modalDetalleSueldo');
     if (modal) modal.classList.add('active');
 
-    const rolUsuario = localStorage.getItem('emme_rol');
+    const rolUsuario = obtenerRolSesion();
     const esAdmin = (rolUsuario !== 'Empleada');
 
     try {
@@ -5328,7 +5765,7 @@ async function guardarEspecialidades() {
             mostrarNotificacion("Áreas actualizadas correctamente.", "success");
             cerrarModalEspecialidades();
             await cargarEmpleadas();
-            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+            if (obtenerRolSesion() !== 'Empleada') {
                 await inicializarAgendaDiaria();
             }
         } else {
@@ -5578,7 +6015,7 @@ async function cargarMisPagos() {
     const tbody = document.getElementById('tablaMisPagosBody');
     if (!tbody) return;
 
-    const token = localStorage.getItem('emme_token');
+    const token = obtenerTokenSesion();
     if (!token) return;
 
     try {
@@ -6354,7 +6791,7 @@ function cerrarModalEditarPagoIngreso() {
 }
 
 async function abrirModalEditarPagoIngreso(idIngreso) {
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         mostrarNotificacion("No tienes permisos para editar medios de pago.", "error");
         return;
     }
@@ -6364,7 +6801,7 @@ async function abrirModalEditarPagoIngreso(idIngreso) {
     }
 
     try {
-        const token = localStorage.getItem('emme_token');
+        const token = obtenerTokenSesion();
         const headers = {};
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -6667,7 +7104,7 @@ function actualizarResumenBalanceEditarPagoIngreso() {
 }
 
 async function guardarEdicionPagoIngreso() {
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         mostrarNotificacion("No tienes permisos para editar medios de pago.", "error");
         return;
     }
@@ -6711,7 +7148,7 @@ async function guardarEdicionPagoIngreso() {
     }
 
     try {
-        const token = localStorage.getItem('emme_token');
+        const token = obtenerTokenSesion();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -6817,7 +7254,7 @@ async function guardarIngresoManual() {
     const fechaActual = `${yyyy}-${mm}-${dd}`;
 
     try {
-        const token = localStorage.getItem('emme_token');
+        const token = obtenerTokenSesion();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -6902,11 +7339,11 @@ async function cargarDatosDashboard(desdeCustom = null, hastaCustom = null) {
     }
 
     // Leemos el token para saber quién inició sesión
-    const rol = localStorage.getItem('emme_rol');
+    const rol = obtenerRolSesion();
     if (rol !== 'Empleada' && typeof cargarAlertasActivas === 'function') {
         cargarAlertasActivas();
     }
-    const token = localStorage.getItem('emme_token');
+    const token = obtenerTokenSesion();
     let idEmpleada = '';
     
     if (token) {
@@ -7127,7 +7564,7 @@ async function cargarGraficoDashboard(desde, hasta, rol, idEmpleada) {
 
 function cambiarVistaConfig(vista) {
     // Si el rol es Empleada, únicamente puede acceder a Mi Perfil
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         vista = 'perfil';
     }
 
@@ -7207,7 +7644,7 @@ function cambiarVistaConfig(vista) {
 
 // --- CONFIG: MI PERFIL (Nombre visible y Contraseña) ---
 async function cargarDatosPerfil() {
-    const token = localStorage.getItem('emme_token');
+    const token = obtenerTokenSesion();
     if (!token) return;
 
     const inputUsername = document.getElementById('perfilUsernameInput');
@@ -7257,7 +7694,7 @@ async function cargarDatosPerfil() {
 }
 
 async function guardarCambiosPerfil() {
-    const token = localStorage.getItem('emme_token');
+    const token = obtenerTokenSesion();
     if (!token) {
         mostrarNotificacion("Tu sesión expiró. Volvé a iniciar sesión.", "error");
         return;
@@ -7319,7 +7756,12 @@ async function guardarCambiosPerfil() {
 
         if (respuesta.ok) {
             if (resultado.token) {
-                localStorage.setItem('emme_token', resultado.token);
+                guardarSesionActiva({
+                    token: resultado.token,
+                    rol: obtenerRolSesion(),
+                    recordarme: typeof resultado.recordarme === 'boolean' ? resultado.recordarme : esSesionRecordada(),
+                    username: resultado.username
+                });
             }
             mostrarNotificacion(
                 intentaCambiarPass
@@ -7964,7 +8406,7 @@ async function guardarHorarioEnLote(event) {
         if (respuesta.ok) {
             mostrarNotificacion("Horarios actualizados con éxito.", "success");
             cargarTablaConfigHorarios();
-            if (localStorage.getItem('emme_rol') !== 'Empleada') {
+            if (obtenerRolSesion() !== 'Empleada') {
                 await inicializarAgendaDiaria();
             } else {
                 await actualizarAgendaActiva();
@@ -8411,7 +8853,7 @@ let intervaloRefrescoAlertas = null;
 
 function obtenerHeadersAlertas(conJson = false) {
     const headers = {};
-    const token = localStorage.getItem('emme_token');
+    const token = obtenerTokenSesion();
     if (token) headers['Authorization'] = `Bearer ${token}`;
     if (conJson) headers['Content-Type'] = 'application/json';
     return headers;
@@ -8452,18 +8894,18 @@ function formatearFechaInputLocal(fechaValor) {
 }
 
 function inicializarSistemaAlertas() {
-    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+    if (obtenerRolSesion() === 'Empleada') return;
     cargarAlertasActivas();
     if (intervaloRefrescoAlertas) clearInterval(intervaloRefrescoAlertas);
     intervaloRefrescoAlertas = setInterval(() => {
-        if (localStorage.getItem('emme_token') && localStorage.getItem('emme_rol') !== 'Empleada') {
+        if (obtenerTokenSesion() && obtenerRolSesion() !== 'Empleada') {
             cargarAlertasActivas();
         }
     }, 120000); // cada 2 minutos
 }
 
 async function cargarAlertasActivas() {
-    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+    if (obtenerRolSesion() === 'Empleada') return;
     try {
         const res = await fetch('/api/alertas', { headers: obtenerHeadersAlertas() });
         if (!res.ok) return;
@@ -9294,7 +9736,7 @@ function limpiarBannerAlertasNuevoTurno() {
 }
 
 async function cargarAlertasClientaEnNuevoTurno(idClienta) {
-    if (localStorage.getItem('emme_rol') === 'Empleada' || !idClienta) {
+    if (obtenerRolSesion() === 'Empleada' || !idClienta) {
         limpiarBannerAlertasNuevoTurno();
         return;
     }
@@ -9334,7 +9776,7 @@ async function cargarAlertasClientaEnDetalleTurno(idTurno, idClienta) {
     banner.style.display = 'none';
     banner.innerHTML = '';
 
-    if (localStorage.getItem('emme_rol') === 'Empleada') return;
+    if (obtenerRolSesion() === 'Empleada') return;
 
     try {
         let idFinal = idClienta;
@@ -9388,7 +9830,7 @@ async function cargarAlertasEnPerfilClienta(idClienta) {
     const lista = document.getElementById('listaAlertasPerfilClienta');
     if (!seccion || !lista) return;
 
-    if (localStorage.getItem('emme_rol') === 'Empleada') {
+    if (obtenerRolSesion() === 'Empleada') {
         seccion.style.display = 'none';
         return;
     }

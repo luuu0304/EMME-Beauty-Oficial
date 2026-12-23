@@ -259,9 +259,28 @@ app.post('/api/auth/register', async (req, res) => {
     }
 });
 
+// Helper para emitir JWT respetando la preferencia de "Recordarme por 30 días"
+function generarTokenUsuario(usuario, nombreVisible, recordarme = false) {
+    const esRecordado = Boolean(recordarme);
+    const duracion = esRecordado ? '30d' : '12h';
+    return jwt.sign(
+        {
+            id: usuario.Id_Usuario,
+            username: usuario.Username,
+            nombre: nombreVisible,
+            rol: usuario.Rol,
+            idEmpleada: usuario.Id_Empleada,
+            Id_Empleada: usuario.Id_Empleada,
+            recordarme: esRecordado
+        },
+        SECRET_KEY,
+        { expiresIn: duracion }
+    );
+}
+
 // Login de usuario y generación de Token de sesión
 app.post('/api/auth/login', async (req, res) => {
-    const { Username, Password } = req.body;
+    const { Username, Password, recordarme } = req.body;
     try {
         let pool = await sql.connect(dbConfig);
         await asegurarColumnaNombreUsuario(pool);
@@ -287,31 +306,63 @@ app.post('/api/auth/login', async (req, res) => {
         }
 
         const nombreVisible = usuario.Nombre_Ap || usuario.Nombre || usuario.Username;
+        const esRecordado = Boolean(recordarme);
         
-        // Genera el token JWT que el frontend guardará en localStorage
-        const token = jwt.sign(
-            {
-                id: usuario.Id_Usuario,
-                username: usuario.Username,
-                nombre: nombreVisible,
-                rol: usuario.Rol,
-                idEmpleada: usuario.Id_Empleada,
-                Id_Empleada: usuario.Id_Empleada
-            },
-            SECRET_KEY,
-            { expiresIn: '12h' }
-        );
+        // Genera el token JWT (30 días si tildó Recordarme, 12 horas en caso contrario)
+        const token = generarTokenUsuario(usuario, nombreVisible, esRecordado);
         
         res.json({
             message: "Login exitoso",
             token,
             rol: usuario.Rol,
             nombre: nombreVisible,
-            username: usuario.Username
+            username: usuario.Username,
+            recordarme: esRecordado
         });
     } catch (err) {
         console.error("Error en login:", err);
         res.status(500).json({ error: "Error en el servidor" });
+    }
+});
+
+// Extender la sesión activa antes de que expire (emite un nuevo JWT conservando la modalidad)
+app.post('/api/auth/refresh', verificarToken, async (req, res) => {
+    try {
+        let pool = await sql.connect(dbConfig);
+        await asegurarColumnaNombreUsuario(pool);
+
+        const result = await pool.request()
+            .input('Id_Usuario', sql.Int, req.usuario.id)
+            .query(`
+                SELECT u.*, e.Nombre_Ap
+                FROM Usuario u
+                LEFT JOIN Empleada e ON u.Id_Empleada = e.Id_Empleada
+                WHERE u.Id_Usuario = @Id_Usuario
+            `);
+
+        if (result.recordset.length === 0) {
+            return res.status(401).json({ error: "Usuario no encontrado o dado de baja. Iniciá sesión nuevamente." });
+        }
+
+        const usuario = result.recordset[0];
+        const nombreVisible = usuario.Nombre_Ap || usuario.Nombre || usuario.Username;
+        const esRecordado = (req.body && typeof req.body.recordarme === 'boolean')
+            ? req.body.recordarme
+            : Boolean(req.usuario.recordarme);
+
+        const token = generarTokenUsuario(usuario, nombreVisible, esRecordado);
+
+        res.json({
+            message: "Sesión extendida correctamente",
+            token,
+            rol: usuario.Rol,
+            nombre: nombreVisible,
+            username: usuario.Username,
+            recordarme: esRecordado
+        });
+    } catch (err) {
+        console.error("Error extendiendo sesión:", err);
+        res.status(500).json({ error: "Error al extender la sesión" });
     }
 });
 
@@ -436,25 +487,16 @@ app.put('/api/auth/perfil', verificarToken, async (req, res) => {
                 `);
         }
 
-        // Emitimos un nuevo token con el nombre actualizado
-        const nuevoToken = jwt.sign(
-            {
-                id: usuario.Id_Usuario,
-                username: usuario.Username,
-                nombre: nombreLimpio,
-                rol: usuario.Rol,
-                idEmpleada: usuario.Id_Empleada,
-                Id_Empleada: usuario.Id_Empleada
-            },
-            SECRET_KEY,
-            { expiresIn: '12h' }
-        );
+        // Emitimos un nuevo token con el nombre actualizado, respetando la preferencia de "Recordarme"
+        const esRecordado = Boolean(req.usuario.recordarme);
+        const nuevoToken = generarTokenUsuario(usuario, nombreLimpio, esRecordado);
 
         res.json({
             message: "Perfil actualizado correctamente",
             nombre: nombreLimpio,
             username: usuario.Username,
-            token: nuevoToken
+            token: nuevoToken,
+            recordarme: esRecordado
         });
     } catch (err) {
         console.error("Error actualizando perfil:", err);

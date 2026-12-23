@@ -59,20 +59,32 @@
                     EMME
                 </div>
                 
-                <h2 style="font-size: 32px; color: #333; margin-bottom: 5px; font-weight: 500;">¡Hola de nuevo!</h2>
-                <p style="color: #888; font-size: 14px; margin-bottom: 40px;">Ingresá tus credenciales para acceder al sistema.</p>
+                <h2 id="tituloLogin" style="font-size: 32px; color: #333; margin-bottom: 5px; font-weight: 500;">¡Hola de nuevo!</h2>
+                <p id="subtituloLogin" style="color: #888; font-size: 14px; margin-bottom: 28px;">Ingresá tus credenciales para acceder al sistema.</p>
+
+                <!-- Aviso visible únicamente cuando la sesión caduca -->
+                <div id="avisoSesionExpirada" style="display: none; background-color: #fff8e6; border: 1px solid #f0d58c; color: #8a651b; padding: 11px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 20px; line-height: 1.4;">
+                    Tu sesión expiró. Ingresá tu contraseña para continuar donde estabas.
+                </div>
                 
-                <div class="form-group" style="margin-bottom: 20px;">
+                <div class="form-group" style="margin-bottom: 18px;">
                     <label style="font-size: 13px; font-weight: 500; color: #555;">DNI / Usuario</label>
-                    <input type="text" id="loginUsuario" placeholder="Ej. 40123456" style="width: 100%; padding: 14px 15px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: transparent; outline: none; transition: border 0.3s; box-sizing: border-box;" onfocus="this.style.borderColor='var(--mostaza)'" onblur="this.style.borderColor='#ddd'">
+                    <input type="text" id="loginUsuario" placeholder="Ej. 40123456" onkeydown="if(event.key==='Enter') iniciarSesion()" style="width: 100%; padding: 14px 15px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: transparent; outline: none; transition: border 0.3s; box-sizing: border-box;" onfocus="this.style.borderColor='var(--mostaza)'" onblur="this.style.borderColor='#ddd'">
                 </div>
                 
-                <div class="form-group" style="margin-bottom: 35px;">
+                <div class="form-group" style="margin-bottom: 16px;">
                     <label style="font-size: 13px; font-weight: 500; color: #555;">Contraseña</label>
-                    <input type="password" id="loginPassword" placeholder="••••••••" style="width: 100%; padding: 14px 15px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: transparent; outline: none; transition: border 0.3s; box-sizing: border-box;" onfocus="this.style.borderColor='var(--mostaza)'" onblur="this.style.borderColor='#ddd'">
+                    <input type="password" id="loginPassword" placeholder="••••••••" onkeydown="if(event.key==='Enter') iniciarSesion()" style="width: 100%; padding: 14px 15px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: transparent; outline: none; transition: border 0.3s; box-sizing: border-box;" onfocus="this.style.borderColor='var(--mostaza)'" onblur="this.style.borderColor='#ddd'">
+                </div>
+
+                <div style="display: flex; align-items: center; margin-bottom: 24px;">
+                    <label for="loginRecordarme" style="display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: #555; cursor: pointer; user-select: none;">
+                        <input type="checkbox" id="loginRecordarme" style="width: 16px; height: 16px; accent-color: #2c3e50; cursor: pointer; margin: 0;">
+                        <span>Recordarme por 30 días</span>
+                    </label>
                 </div>
                 
-                <button onclick="iniciarSesion()" style="background-color: #2c3e50; color: white; border: none; padding: 16px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background 0.3s; width: 100%; letter-spacing: 0.5px;" onmouseover="this.style.backgroundColor='#1a252f'" onmouseout="this.style.backgroundColor='#2c3e50'">
+                <button id="btnIniciarSesion" onclick="iniciarSesion()" style="background-color: #2c3e50; color: white; border: none; padding: 16px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background 0.3s; width: 100%; letter-spacing: 0.5px;" onmouseover="this.style.backgroundColor='#1a252f'" onmouseout="this.style.backgroundColor='#2c3e50'">
                     Ingresar
                 </button>
 
@@ -1980,6 +1992,25 @@
         </div>
     </div>
 
+    <!-- === MODAL: AVISO PARA EXTENDER SESIÓN (1 HORA ANTES DE VENCER) === -->
+    <div class="modal-overlay" id="modalExtenderSesion" style="z-index: 9500;">
+        <div class="modal-content" style="max-width: 430px; text-align: center;">
+            <div class="modal-header" style="justify-content: center; border-bottom: none; padding-bottom: 0;">
+                <h2 style="color: #2c3e50; margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 20px;">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--mostaza, #c89b3c)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                    Tu sesión está por vencer
+                </h2>
+            </div>
+            <p id="textoExtenderSesion" style="margin: 18px 0 22px 0; font-size: 15px; color: #555; line-height: 1.55;">
+                Tu sesión finalizará en menos de 1 hora. ¿Querés extenderla para seguir trabajando sin interrupciones?
+            </p>
+            <div class="modal-footer" style="justify-content: center; gap: 12px; margin-top: 10px;">
+                <button type="button" class="btn-secondary" id="btnPosponerExtenderSesion" onclick="posponerAvisoExtenderSesion()" style="padding: 10px 18px;">Más tarde</button>
+                <button type="button" class="btn-primary" id="btnConfirmarExtenderSesion" onclick="extenderSesionActiva()" style="background-color: #2c3e50; padding: 10px 20px; border: none;">Extender sesión</button>
+            </div>
+        </div>
+    </div>
+
     <!-- === MODAL: DETALLE SUELDO (Por Liquidar) === -->
     <div class="modal-overlay" id="modalDetalleSueldo">
         <div class="modal-content" style="width: 90%; max-width: 900px;">
@@ -2449,7 +2480,7 @@
     <div id="toastContainer" class="toast-container"></div>
     
     <!-- Script Principal de la SPA (Controlador Front-End) -->
-    <script src="app.js?v=20261221-3"></script>
+    <script src="app.js?v=20261223-1"></script>
 
 </body>
 </html>
