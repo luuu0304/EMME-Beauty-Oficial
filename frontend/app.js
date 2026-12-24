@@ -18,6 +18,16 @@
 // 1. UTILIDADES GLOBALES Y SEGURIDAD (Login, Toasts, Confirmaciones)
 // ==========================================================================
 
+// --- Normalización de Nombres y Apellidos (Title Case completo) ---
+function formatearNombrePropio(valor) {
+    if (valor === null || valor === undefined) return '';
+    const limpio = String(valor).normalize('NFC').trim().replace(/\s+/g, ' ');
+    if (!limpio) return '';
+    return limpio
+        .toLocaleLowerCase('es-AR')
+        .replace(/(^|[\s\-('"])(\p{L})/gu, (match, sep, letra) => sep + letra.toLocaleUpperCase('es-AR'));
+}
+
 // --- Sistema de Notificaciones (Toasts) ---
 function mostrarNotificacion(mensaje, tipo = 'success') {
     const contenedor = document.getElementById('toastContainer');
@@ -839,6 +849,26 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+    // Normalizar automáticamente nombres y apellidos al salir del campo (blur)
+    const idsInputsNombres = [
+        'nombreInput',
+        'apellidoInput',
+        'nombreExpress',
+        'apellidoExpress',
+        'nombreEmpleadaInput',
+        'perfilNombreInput'
+    ];
+    idsInputsNombres.forEach((idInput) => {
+        const el = document.getElementById(idInput);
+        if (el) {
+            el.addEventListener('blur', () => {
+                if (el.value) {
+                    el.value = formatearNombrePropio(el.value);
+                }
+            });
+        }
+    });
 });
 
 
@@ -1505,8 +1535,10 @@ async function guardarTurno() {
         const inputNombreExpress = document.getElementById('nombreExpress');
         const inputApellidoExpress = document.getElementById('apellidoExpress');
         
-        const nombreExp = inputNombreExpress ? inputNombreExpress.value.trim() : '';
-        const apellidoExp = inputApellidoExpress ? inputApellidoExpress.value.trim() : '';
+        const nombreExp = inputNombreExpress ? formatearNombrePropio(inputNombreExpress.value) : '';
+        const apellidoExp = inputApellidoExpress ? formatearNombrePropio(inputApellidoExpress.value) : '';
+        if (inputNombreExpress) inputNombreExpress.value = nombreExp;
+        if (inputApellidoExpress) inputApellidoExpress.value = apellidoExp;
         
         if (!nombreExp || !apellidoExp) {
             mostrarNotificacion("Por favor, completá nombre y apellido de la nueva clienta.", "warning");
@@ -1582,8 +1614,8 @@ async function guardarTurno() {
         }
 
         if (usaExpress) {
-            const nombreExp = document.getElementById('nombreExpress')?.value.trim() || '';
-            const apellidoExp = document.getElementById('apellidoExpress')?.value.trim() || '';
+            const nombreExp = formatearNombrePropio(document.getElementById('nombreExpress')?.value || '');
+            const apellidoExp = formatearNombrePropio(document.getElementById('apellidoExpress')?.value || '');
             try {
                 const respuestaClienta = await fetch('/api/clientas', {
                     method: 'POST',
@@ -4542,8 +4574,12 @@ function aplicarFiltroClientas() {
 
 async function guardarClienta() {
     const idOculto = document.getElementById('idClientaOculto').value;
-    const nombre = document.getElementById('nombreInput').value.trim();
-    const apellido = document.getElementById('apellidoInput').value.trim();
+    const inputNombre = document.getElementById('nombreInput');
+    const inputApellido = document.getElementById('apellidoInput');
+    const nombre = formatearNombrePropio(inputNombre.value);
+    const apellido = formatearNombrePropio(inputApellido.value);
+    inputNombre.value = nombre;
+    inputApellido.value = apellido;
     const fechaNac = document.getElementById('cumpleInput').value;
     const telefono = document.getElementById('telefonoInput').value.trim();
     const observacion = document.getElementById('obsInput').value.trim();
@@ -4891,7 +4927,9 @@ function abrirModalEditarEmpleada(id, nombre, dni, telefono) {
 
 async function guardarEmpleada() {
     const idOculto = document.getElementById('idEmpleadaOculto').value;
-    const nombre = document.getElementById('nombreEmpleadaInput').value.trim();
+    const inputNombreEmpleada = document.getElementById('nombreEmpleadaInput');
+    const nombre = formatearNombrePropio(inputNombreEmpleada.value);
+    inputNombreEmpleada.value = nombre;
     const dni = document.getElementById('dniEmpleadaInput').value.trim();
     const telefono = document.getElementById('telefonoEmpleadaInput').value.trim(); // <-- Leemos el valor ingresado
 
@@ -7706,7 +7744,8 @@ async function guardarCambiosPerfil() {
     const inputPassConfirmar = document.getElementById('perfilPassConfirmarInput');
     const btnGuardar = document.getElementById('btnGuardarPerfil');
 
-    const nombre = (inputNombre?.value || '').trim();
+    const nombre = formatearNombrePropio(inputNombre?.value || '');
+    if (inputNombre) inputNombre.value = nombre;
     const passwordActual = inputPassActual?.value || '';
     const passwordNueva = inputPassNueva?.value || '';
     const passwordConfirmar = inputPassConfirmar?.value || '';

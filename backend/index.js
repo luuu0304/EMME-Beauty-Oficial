@@ -72,6 +72,16 @@ function obtenerHoyArgentinaISO(fechaBase = new Date()) {
     return obtenerAhoraArgentinaSQL(fechaBase).slice(0, 10);
 }
 
+// Normaliza nombres y apellidos (ej: "  maria   LOPEZ " -> "Maria Lopez", respetando tildes y ñ)
+function formatearNombrePropio(valor) {
+    if (valor === null || valor === undefined) return '';
+    const limpio = String(valor).normalize('NFC').trim().replace(/\s+/g, ' ');
+    if (!limpio) return '';
+    return limpio
+        .toLocaleLowerCase('es-AR')
+        .replace(/(^|[\s\-('"])(\p{L})/gu, (match, sep, letra) => sep + letra.toLocaleUpperCase('es-AR'));
+}
+
 // RUTA PARA EL PANEL DE CONFIGURACIÓN DEL BOT (FRONTEND)
 app.get('/api/bot/status', (req, res) => {
     const estado = getEstadoBot();
@@ -235,6 +245,7 @@ function verificarNoEmpleada(req, res, next) {
 // Registrar un nuevo usuario (Usado para crear el Admin por primera vez o accesos de empleadas)
 app.post('/api/auth/register', async (req, res) => {
     const { Username, Password, Rol, Id_Empleada, Nombre } = req.body;
+    const nombreFormateado = Nombre ? formatearNombrePropio(Nombre) : null;
     try {
         const hashedPassword = await bcrypt.hash(Password, 10);
         
@@ -246,7 +257,7 @@ app.post('/api/auth/register', async (req, res) => {
             .input('PasswordHash', sql.VarChar, hashedPassword)
             .input('Rol', sql.VarChar, Rol)
             .input('Id_Empleada', sql.Int, Id_Empleada || null)
-            .input('Nombre', sql.VarChar, Nombre || null)
+            .input('Nombre', sql.VarChar, nombreFormateado || null)
             .query(`
                 INSERT INTO Usuario (Username, Password_Hash, Rol, Id_Empleada, Nombre)
                 VALUES (@Username, @PasswordHash, @Rol, @Id_Empleada, @Nombre)
@@ -414,7 +425,7 @@ app.get('/api/auth/perfil', verificarToken, async (req, res) => {
 // Actualizar nombre visible (distinto de Username) y/o contraseña del usuario autenticado
 app.put('/api/auth/perfil', verificarToken, async (req, res) => {
     const { nombre, passwordActual, passwordNueva } = req.body;
-    const nombreLimpio = (nombre || '').trim();
+    const nombreLimpio = formatearNombrePropio(nombre);
 
     if (!nombreLimpio) {
         return res.status(400).json({ error: "El nombre no puede estar vacío" });
@@ -542,12 +553,14 @@ app.get('/api/clientas', async (req, res) => {
 app.post('/api/clientas', async (req, res) => {
     try {
         const { Nombre, Apellido, Fecha_Nac, Telefono, Observacion } = req.body;
+        const nombreFormateado = formatearNombrePropio(Nombre);
+        const apellidoFormateado = formatearNombrePropio(Apellido);
         const fechaNacISO = normalizarFechaISO(Fecha_Nac);
         let pool = await sql.connect(dbConfig);
         
         const resultado = await pool.request()
-            .input('Nombre', sql.VarChar, Nombre)
-            .input('Apellido', sql.VarChar, Apellido)
+            .input('Nombre', sql.VarChar, nombreFormateado)
+            .input('Apellido', sql.VarChar, apellidoFormateado)
             .input('Fecha_Nac', sql.VarChar(10), fechaNacISO)
             .input('Telefono', sql.VarChar, Telefono || null)
             .input('Observacion', sql.VarChar, Observacion || null)
@@ -569,13 +582,15 @@ app.put('/api/clientas/:id', async (req, res) => {
     try {
         const { id } = req.params;
         const { Nombre, Apellido, Fecha_Nac, Telefono, Observacion } = req.body;
+        const nombreFormateado = formatearNombrePropio(Nombre);
+        const apellidoFormateado = formatearNombrePropio(Apellido);
         const fechaNacISO = normalizarFechaISO(Fecha_Nac);
         let pool = await sql.connect(dbConfig);
         
         await pool.request()
             .input('Id_Clienta', sql.Int, id)
-            .input('Nombre', sql.VarChar, Nombre)
-            .input('Apellido', sql.VarChar, Apellido)
+            .input('Nombre', sql.VarChar, nombreFormateado)
+            .input('Apellido', sql.VarChar, apellidoFormateado)
             .input('Fecha_Nac', sql.VarChar(10), fechaNacISO)
             .input('Telefono', sql.VarChar, Telefono || null)
             .input('Observacion', sql.VarChar, Observacion || null)
@@ -1143,20 +1158,21 @@ app.put('/api/empleadas/:id', async (req, res) => {
     try {
         const { id } = req.params;
         const { Nombre_Ap, Dni, Telefono } = req.body; // <-- Leemos las 3 variables
+        const nombreApFormateado = formatearNombrePropio(Nombre_Ap);
 
         let pool = await sql.connect(dbConfig);
         await asegurarColumnaNombreUsuario(pool);
 
         await pool.request()
             .input('Id_Empleada', sql.Int, id)
-            .input('Nombre_Ap', sql.VarChar, Nombre_Ap)
+            .input('Nombre_Ap', sql.VarChar, nombreApFormateado)
             .input('Dni', sql.VarChar, Dni)
             .input('Telefono', sql.VarChar, Telefono)
             .query(`UPDATE Empleada SET Nombre_Ap = @Nombre_Ap, Dni = @Dni, Telefono = @Telefono WHERE Id_Empleada = @Id_Empleada`);
 
         await pool.request()
             .input('Id_Empleada', sql.Int, id)
-            .input('Nombre', sql.VarChar, Nombre_Ap)
+            .input('Nombre', sql.VarChar, nombreApFormateado)
             .query(`UPDATE Usuario SET Nombre = @Nombre WHERE Id_Empleada = @Id_Empleada`);
             
         res.status(200).send("Profesional actualizada correctamente");
@@ -1170,12 +1186,13 @@ app.put('/api/empleadas/:id', async (req, res) => {
 app.post('/api/empleadas', async (req, res) => {
     try {
         const { Nombre_Ap, Dni, Telefono } = req.body;
+        const nombreApFormateado = formatearNombrePropio(Nombre_Ap);
         
         let pool = await sql.connect(dbConfig);
         await asegurarColumnaNombreUsuario(pool);
 
         const insEmp = await pool.request()
-            .input('Nombre_Ap', sql.VarChar, Nombre_Ap)
+            .input('Nombre_Ap', sql.VarChar, nombreApFormateado)
             .input('Dni', sql.VarChar, Dni)
             .input('Telefono', sql.VarChar, Telefono)
             .query(`
@@ -1200,7 +1217,7 @@ app.post('/api/empleadas', async (req, res) => {
                     .input('PasswordHash', sql.VarChar, hashedPass)
                     .input('Rol', sql.VarChar, 'Empleada')
                     .input('Id_Empleada', sql.Int, nuevoIdEmpleada)
-                    .input('Nombre', sql.VarChar, Nombre_Ap)
+                    .input('Nombre', sql.VarChar, nombreApFormateado)
                     .query(`
                         INSERT INTO Usuario (Username, Password_Hash, Rol, Id_Empleada, Nombre)
                         VALUES (@Username, @PasswordHash, @Rol, @Id_Empleada, @Nombre)
