@@ -28,6 +28,25 @@ function formatearNombrePropio(valor) {
         .replace(/(^|[\s\-('"])(\p{L})/gu, (match, sep, letra) => sep + letra.toLocaleUpperCase('es-AR'));
 }
 
+// Normaliza texto para búsquedas sin distinguir tildes ni mayúsculas
+function normalizarTextoBusqueda(valor) {
+    return String(valor || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+function escaparHtmlTexto(valor) {
+    return String(valor || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 // --- Sistema de Notificaciones (Toasts) ---
 function mostrarNotificacion(mensaje, tipo = 'success') {
     const contenedor = document.getElementById('toastContainer');
@@ -1142,7 +1161,10 @@ if (selectEmpleadaTurnoGlobal) {
 if (btnNuevaExpress) {
     btnNuevaExpress.addEventListener('click', () => {
         grupoSeleccion.style.display = 'none';
-        grupoExpress.style.display = 'block'; 
+        grupoExpress.style.display = 'block';
+        if (typeof actualizarAvisoDuplicadosExpress === 'function') {
+            actualizarAvisoDuplicadosExpress();
+        }
     });
 }
 
@@ -1152,6 +1174,9 @@ if (btnCancelarExpress) {
         grupoSeleccion.style.display = 'block';
         inputNombreExpress.value = '';
         inputApellidoExpress.value = '';
+        if (typeof limpiarAvisoDuplicadosExpress === 'function') {
+            limpiarAvisoDuplicadosExpress();
+        }
     });
 }
 
@@ -1175,6 +1200,7 @@ function abrirModalTurno() {
         grupoSeleccion.style.display = 'block';
         if (inputNombreExpress) inputNombreExpress.value = '';
         if (inputApellidoExpress) inputApellidoExpress.value = '';
+        if (typeof limpiarAvisoDuplicadosExpress === 'function') limpiarAvisoDuplicadosExpress();
     }
 
     const btnLimpiar = document.getElementById('btnLimpiarClienta');
@@ -4072,6 +4098,9 @@ function prepararNuevaClienta() {
     document.getElementById('obsInput').value = '';    
     document.getElementById('tituloModalClienta').textContent = 'Registre un nuevo Cliente';
     document.getElementById('btnGuardarClienta').textContent = 'Registrar';
+    const btnEliminar = document.getElementById('btnEliminarClientaModal');
+    if (btnEliminar) btnEliminar.style.display = 'none';
+    limpiarAvisoDuplicadosClienta();
     
     abrirModal();
 }
@@ -4091,6 +4120,11 @@ function abrirModalEditarClienta(id, nombre, apellido, fechaNac, telefono, obser
     document.getElementById('obsInput').value = (observacion === 'null' || !observacion || observacion === 'undefined') ? '' : observacion;    
     document.getElementById('tituloModalClienta').textContent = 'Editar Clienta';
     document.getElementById('btnGuardarClienta').textContent = 'Actualizar';
+    const btnEliminar = document.getElementById('btnEliminarClientaModal');
+    if (btnEliminar) {
+        btnEliminar.style.display = (obtenerRolSesion() !== 'Empleada') ? 'inline-flex' : 'none';
+    }
+    actualizarAvisoDuplicadosClienta();
     
     abrirModal();
 }
@@ -4624,18 +4658,587 @@ async function guardarClienta() {
     }
 }
 
+// --- Detección de posibles clientas duplicadas en tiempo real (no bloqueante) ---
+let panelDuplicadosClientaAbierto = false;
+let panelDuplicadosExpressAbierto = false;
+
+function formatearFechaCortaUltimoTurno(fechaRaw) {
+    if (!fechaRaw) return '';
+    const d = new Date(fechaRaw);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function coincideTokenEnCampo(textoCampo, token) {
+    if (!textoCampo || !token) return false;
+    const palabras = textoCampo.split(' ').filter(Boolean);
+    if (token.length <= 3) {
+        return palabras.some(p => p.startsWith(token));
+    }
+    return palabras.some(p => p.startsWith(token)) || textoCampo.includes(token);
+}
+
+function buscarPosiblesClientasDuplicadas(nombreTexto, apellidoTexto, idExcluir = null) {
+    if (!Array.isArray(listaGlobalClientas) || listaGlobalClientas.length === 0) return [];
+
+    const nomNorm = normalizarTextoBusqueda(nombreTexto);
+    const apeNorm = normalizarTextoBusqueda(apellidoTexto);
+    const nomValido = nomNorm.length >= 2;
+    const apeValido = apeNorm.length >= 2;
+    if (!nomValido && !apeValido) return [];
+
+    const tokensNom = nomValido ? nomNorm.split(' ').filter(Boolean) : [];
+    const tokensApe = apeValido ? apeNorm.split(' ').filter(Boolean) : [];
+    const todosTokens = [...tokensNom, ...tokensApe];
+
+    const coincidencias = [];
+
+    listaGlobalClientas.forEach(c => {
+        if (idExcluir && String(c.Id_Clienta) === String(idExcluir)) return;
+
+        const cNom = normalizarTextoBusqueda(c.Nombre);
+        const cApe = normalizarTextoBusqueda(c.Apellido);
+        const cCompleto = `${cNom} ${cApe}`.trim();
+        if (!cCompleto) return;
+
+        let puntaje = 0;
+        let motivo = '';
+
+        const coincNomEnNom = nomValido && tokensNom.every(t => coincideTokenEnCampo(cNom, t));
+        const coincApeEnApe = apeValido && tokensApe.every(t => coincideTokenEnCampo(cApe, t));
+        const coincCruzada = nomValido && apeValido &&
+            tokensNom.every(t => coincideTokenEnCampo(cApe, t)) &&
+            tokensApe.every(t => coincideTokenEnCampo(cNom, t));
+        const coincTodosEnCompleto = todosTokens.length > 0 && todosTokens.every(t => coincideTokenEnCampo(cCompleto, t));
+
+        if (nomValido && apeValido) {
+            if (cNom === nomNorm && cApe === apeNorm) {
+                puntaje = 100;
+                motivo = 'Coincidencia exacta';
+            } else if (coincNomEnNom && coincApeEnApe) {
+                puntaje = 85;
+                motivo = 'Nombre y apellido';
+            } else if (coincCruzada) {
+                puntaje = 75;
+                motivo = 'Nombre y apellido';
+            } else if (coincTodosEnCompleto) {
+                puntaje = 65;
+                motivo = 'Nombre y apellido';
+            } else if (coincApeEnApe || tokensApe.every(t => coincideTokenEnCampo(cCompleto, t))) {
+                // Coincidencia independiente por apellido (ej: "Luchi Navarro" -> "Luciana Navarro")
+                puntaje = (cApe === apeNorm) ? 60 : 50;
+                motivo = 'Mismo apellido';
+            } else if (coincNomEnNom && nomNorm.length >= 3) {
+                // Coincidencia independiente por nombre
+                puntaje = (cNom === nomNorm) ? 40 : 30;
+                motivo = 'Mismo nombre';
+            }
+        } else if (apeValido) {
+            if (cApe === apeNorm) {
+                puntaje = 65;
+                motivo = 'Mismo apellido';
+            } else if (coincApeEnApe || tokensApe.every(t => coincideTokenEnCampo(cCompleto, t))) {
+                puntaje = 45;
+                motivo = 'Mismo apellido';
+            }
+        } else if (nomValido) {
+            if (cNom === nomNorm) {
+                puntaje = 60;
+                motivo = 'Mismo nombre';
+            } else if (coincNomEnNom || tokensNom.every(t => coincideTokenEnCampo(cCompleto, t))) {
+                puntaje = 40;
+                motivo = 'Mismo nombre';
+            }
+        }
+
+        if (puntaje > 0) {
+            coincidencias.push({ clienta: c, puntaje, motivo });
+        }
+    });
+
+    coincidencias.sort((a, b) => b.puntaje - a.puntaje);
+    return coincidencias.slice(0, 8);
+}
+
+function togglePanelDuplicados(tipo, ev) {
+    if (ev && typeof ev.stopPropagation === 'function') {
+        ev.stopPropagation();
+    }
+    if (tipo === 'clienta') {
+        panelDuplicadosClientaAbierto = !panelDuplicadosClientaAbierto;
+        actualizarAvisoDuplicadosClienta();
+    } else if (tipo === 'express') {
+        panelDuplicadosExpressAbierto = !panelDuplicadosExpressAbierto;
+        actualizarAvisoDuplicadosExpress();
+    }
+}
+
+function renderizarWidgetDuplicados(box, resultados, tipo) {
+    if (!box) return;
+    if (!resultados || resultados.length === 0) {
+        if (tipo === 'clienta') panelDuplicadosClientaAbierto = false;
+        if (tipo === 'express') panelDuplicadosExpressAbierto = false;
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+
+    box.style.display = 'block';
+
+    const abierto = (tipo === 'clienta') ? panelDuplicadosClientaAbierto : panelDuplicadosExpressAbierto;
+    const total = resultados.length;
+    const textoResumen = total === 1
+        ? 'Hay 1 posible coincidencia'
+        : `Hay ${total} posibles coincidencias`;
+
+    const itemsHTML = resultados.map(({ clienta: c, motivo }) => {
+        const nombreCompleto = escaparHtmlTexto(`${c.Nombre || ''} ${c.Apellido || ''}`.trim());
+        const tel = c.Telefono ? `Tel: ${escaparHtmlTexto(c.Telefono)}` : 'Sin teléfono';
+        const ultTurno = formatearFechaCortaUltimoTurno(c.Fecha_Ultimo_Turno);
+        const meta = ultTurno ? `${tel} · Últ. turno: ${ultTurno}` : tel;
+        const badgeMotivo = motivo
+            ? `<span style="font-size: 10.5px; color: #7a5813; background: #fdf3d7; border: 1px solid #ecd38c; padding: 1px 6px; border-radius: 10px; margin-left: 6px; font-weight: 600;">${escaparHtmlTexto(motivo)}</span>`
+            : '';
+        const btnUsar = tipo === 'express'
+            ? `<button type="button" onclick="seleccionarClientaExistenteDesdeExpress(${Number(c.Id_Clienta)})" style="flex-shrink: 0; background: #fff; border: 1px solid #d4a336; color: #7a5813; font-weight: 600; font-size: 11.5px; padding: 4px 8px; border-radius: 5px; cursor: pointer;">Usar esta</button>`
+            : '';
+
+        return `
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #f3e6c2;">
+                <div style="min-width: 0;">
+                    <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 2px;">
+                        <strong style="color: #3d2d0f; font-size: 12.5px;">${nombreCompleto}</strong>
+                        ${badgeMotivo}
+                    </div>
+                    <div style="font-size: 11px; color: #7a6230; margin-top: 1px;">${meta}</div>
+                </div>
+                ${btnUsar}
+            </div>
+        `;
+    }).join('');
+
+    const notaPie = tipo === 'express'
+        ? 'Tocá "Usar esta" para evitar duplicar, o seguí si es otra persona.'
+        : 'Si es otra persona, podés continuar y guardarla igual.';
+
+    const panelFlotanteHTML = abierto ? `
+        <div style="position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 80; background: #fffdf6; border: 1px solid #e6c883; border-radius: 8px; box-shadow: 0 10px 24px rgba(0,0,0,0.14); overflow: hidden;">
+            <div style="max-height: 175px; overflow-y: auto;">
+                ${itemsHTML}
+            </div>
+            <div style="padding: 6px 10px; font-size: 11px; color: #8a6d3b; background: #fdf8e7; border-top: 1px solid #f0dfad;">
+                ${notaPie}
+            </div>
+        </div>
+    ` : '';
+
+    box.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #fff8e1; border: 1px solid #f0d58c; border-left: 3px solid #d4a336; border-radius: 6px; padding: 4px 10px; font-size: 12px; color: #6b521e;">
+            <span style="font-weight: 600;">${textoResumen}</span>
+            <button type="button" onclick="togglePanelDuplicados('${tipo}', event)" style="background: none; border: none; color: #7a5813; font-weight: 700; font-size: 12px; cursor: pointer; text-decoration: underline; padding: 2px 4px;">
+                ${abierto ? 'Ocultar' : 'Ver coincidencias'}
+            </button>
+        </div>
+        ${panelFlotanteHTML}
+    `;
+}
+
+function limpiarAvisoDuplicadosClienta() {
+    panelDuplicadosClientaAbierto = false;
+    const box = document.getElementById('alertaDuplicadosClienta');
+    if (box) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+    }
+}
+
+function actualizarAvisoDuplicadosClienta() {
+    const box = document.getElementById('alertaDuplicadosClienta');
+    const inputNom = document.getElementById('nombreInput');
+    const inputApe = document.getElementById('apellidoInput');
+    const idActual = document.getElementById('idClientaOculto')?.value || null;
+    if (!box || !inputNom || !inputApe) return;
+
+    const coincidencias = buscarPosiblesClientasDuplicadas(inputNom.value, inputApe.value, idActual);
+    renderizarWidgetDuplicados(box, coincidencias, 'clienta');
+}
+
+function limpiarAvisoDuplicadosExpress() {
+    panelDuplicadosExpressAbierto = false;
+    const box = document.getElementById('alertaDuplicadosExpress');
+    if (box) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+    }
+}
+
+function actualizarAvisoDuplicadosExpress() {
+    const box = document.getElementById('alertaDuplicadosExpress');
+    const inputNom = document.getElementById('nombreExpress');
+    const inputApe = document.getElementById('apellidoExpress');
+    if (!box || !inputNom || !inputApe) return;
+
+    const coincidencias = buscarPosiblesClientasDuplicadas(inputNom.value, inputApe.value, null);
+    renderizarWidgetDuplicados(box, coincidencias, 'express');
+}
+
+function seleccionarClientaExistenteDesdeExpress(idClienta) {
+    const clienta = (listaGlobalClientas || []).find(c => String(c.Id_Clienta) === String(idClienta));
+    if (!clienta) return;
+
+    const grupoSel = document.getElementById('grupoSeleccionClienta');
+    const grupoExp = document.getElementById('grupoClientaExpress');
+    const inputNomExp = document.getElementById('nombreExpress');
+    const inputApeExp = document.getElementById('apellidoExpress');
+    const inputBuscar = document.getElementById('inputBuscarClientaTurno');
+    const inputOculto = document.getElementById('selectClientaTurno');
+    const btnLimpiar = document.getElementById('btnLimpiarClienta');
+    const dropdown = document.getElementById('dropdownClientas');
+
+    if (grupoExp) grupoExp.style.display = 'none';
+    if (grupoSel) grupoSel.style.display = 'block';
+    if (inputNomExp) inputNomExp.value = '';
+    if (inputApeExp) inputApeExp.value = '';
+    limpiarAvisoDuplicadosExpress();
+
+    const nombreCompleto = `${clienta.Nombre || ''} ${clienta.Apellido || ''}`.trim();
+    if (inputOculto) inputOculto.value = clienta.Id_Clienta;
+    if (inputBuscar) inputBuscar.value = nombreCompleto;
+    if (btnLimpiar) btnLimpiar.style.display = 'flex';
+    if (dropdown) dropdown.style.display = 'none';
+
+    if (typeof cargarAlertasClientaEnNuevoTurno === 'function') {
+        cargarAlertasClientaEnNuevoTurno(clienta.Id_Clienta);
+    }
+
+    const selectArea = document.getElementById('areaTurno');
+    if (selectArea && !selectArea.disabled) {
+        selectArea.focus();
+    }
+}
+
+// --- Eliminación y Unificación de Clientas Duplicadas ---
+let datosClientaAEliminarActual = null;
+
+async function iniciarEliminacionClientaDesdeModal() {
+    const idClienta = document.getElementById('idClientaOculto')?.value;
+    if (!idClienta) return;
+
+    const btnEliminar = document.getElementById('btnEliminarClientaModal');
+    const textoOriginal = btnEliminar ? btnEliminar.textContent : 'Eliminar';
+    if (btnEliminar) {
+        btnEliminar.disabled = true;
+        btnEliminar.textContent = 'Verificando...';
+    }
+
+    try {
+        const resDep = await fetch(`/api/clientas/${idClienta}/dependencias`);
+        const dep = await resDep.json().catch(() => ({}));
+
+        if (!resDep.ok) {
+            mostrarNotificacion(dep.error || "No se pudo verificar el historial de la clienta.", "error");
+            return;
+        }
+
+        const nombreCompleto = `${dep.clienta?.Nombre || ''} ${dep.clienta?.Apellido || ''}`.trim() || 'esta clienta';
+        const cantTurnos = Number(dep.cantidadTurnos || 0);
+        const cantSellos = Number(dep.cantidadSellosActivos || 0);
+        const cantAlertas = Number(dep.cantidadAlertas || 0);
+
+        // Si NO tiene turnos, pedimos confirmación directa y eliminamos
+        if (cantTurnos === 0) {
+            const extras = [];
+            if (cantSellos > 0) extras.push(`${cantSellos} sello(s) de fidelidad`);
+            if (cantAlertas > 0) extras.push(`${cantAlertas} alerta(s)`);
+            const detalleExtras = extras.length > 0 ? ` También se eliminarán ${extras.join(' y ')}.` : '';
+
+            const confirmar = await pedirConfirmacion(
+                `¿Estás segura de eliminar a "${nombreCompleto}"?${detalleExtras} Esta acción no se puede deshacer.`,
+                { colorBoton: '#dc3545', textoBoton: 'Sí, eliminar' }
+            );
+            if (!confirmar) return;
+
+            const resDel = await fetch(`/api/clientas/${idClienta}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const dataDel = await resDel.json().catch(() => ({}));
+
+            if (resDel.ok) {
+                mostrarNotificacion(dataDel.mensaje || "Clienta eliminada con éxito.", "success");
+                cerrarModal();
+                await cargarClientas();
+            } else {
+                mostrarNotificacion(dataDel.error || "No se pudo eliminar la clienta.", "error");
+            }
+            return;
+        }
+
+        // Si TIENE turnos, abrimos el modal de Unificar y Eliminar
+        abrirModalUnificarClienta(dep);
+    } catch (error) {
+        console.error("Error iniciando eliminación de clienta:", error);
+        mostrarNotificacion("Error de conexión con el servidor.", "error");
+    } finally {
+        if (btnEliminar) {
+            btnEliminar.disabled = false;
+            btnEliminar.textContent = textoOriginal;
+        }
+    }
+}
+
+function abrirModalUnificarClienta(dep) {
+    datosClientaAEliminarActual = dep;
+    const modalUnificar = document.getElementById('modalUnificarClienta');
+    if (!modalUnificar) return;
+
+    const idOrigen = dep.clienta?.Id_Clienta;
+    const nombreOrigen = `${dep.clienta?.Nombre || ''} ${dep.clienta?.Apellido || ''}`.trim();
+    const cantTurnos = Number(dep.cantidadTurnos || 0);
+    const cantSellos = Number(dep.cantidadSellosActivos || 0);
+    const cantAlertas = Number(dep.cantidadAlertas || 0);
+
+    document.getElementById('idClientaOrigenUnificar').value = idOrigen || '';
+    document.getElementById('idClientaDestinoUnificar').value = '';
+
+    const extras = [];
+    if (cantSellos > 0) extras.push(`<strong>${cantSellos}</strong> sello(s)`);
+    if (cantAlertas > 0) extras.push(`<strong>${cantAlertas}</strong> alerta(s)`);
+    const textoExtras = extras.length > 0 ? ` y ${extras.join(' y ')}` : '';
+
+    const resumen = document.getElementById('resumenUnificarClienta');
+    if (resumen) {
+        resumen.innerHTML = `
+            <strong>${escaparHtmlTexto(nombreOrigen)}</strong> tiene <strong>${cantTurnos} turno(s)</strong> registrado(s)${textoExtras}.<br>
+            Para no perder historial ni afectar la caja, elegí la clienta original que recibirá todo antes de eliminar esta ficha duplicada.
+        `;
+    }
+
+    const boxSel = document.getElementById('clientaDestinoSeleccionadaBox');
+    if (boxSel) {
+        boxSel.style.display = 'none';
+        boxSel.innerHTML = '';
+    }
+
+    const btnConfirmar = document.getElementById('btnConfirmarUnificarClienta');
+    if (btnConfirmar) {
+        btnConfirmar.disabled = true;
+        btnConfirmar.style.opacity = '0.55';
+        btnConfirmar.textContent = 'Unificar y Eliminar';
+    }
+
+    const inputBuscadorDest = document.getElementById('buscadorClientaDestinoUnificar');
+    if (inputBuscadorDest) {
+        inputBuscadorDest.value = '';
+    }
+
+    renderizarListaDestinoUnificar('');
+    modalUnificar.classList.add('active');
+    if (inputBuscadorDest) setTimeout(() => inputBuscadorDest.focus(), 60);
+}
+
+function cerrarModalUnificarClienta() {
+    const modalUnificar = document.getElementById('modalUnificarClienta');
+    if (modalUnificar) modalUnificar.classList.remove('active');
+    datosClientaAEliminarActual = null;
+}
+
+function renderizarListaDestinoUnificar(filtro = '') {
+    const contenedor = document.getElementById('listaClientasDestinoUnificar');
+    if (!contenedor) return;
+
+    const idOrigen = document.getElementById('idClientaOrigenUnificar')?.value;
+    const idDestinoSel = document.getElementById('idClientaDestinoUnificar')?.value;
+    const queryNorm = normalizarTextoBusqueda(filtro);
+    const tokens = queryNorm ? queryNorm.split(' ').filter(Boolean) : [];
+
+    // Candidatas excluyendo la clienta que vamos a eliminar
+    let candidatas = (listaGlobalClientas || []).filter(c => String(c.Id_Clienta) !== String(idOrigen));
+
+    if (tokens.length > 0) {
+        candidatas = candidatas.filter(c => {
+            const texto = normalizarTextoBusqueda(`${c.Nombre || ''} ${c.Apellido || ''} ${c.Telefono || ''}`);
+            return tokens.every(t => texto.includes(t));
+        });
+    } else if (datosClientaAEliminarActual?.clienta) {
+        // Sin filtro escrito, priorizamos arriba a las clientas con nombre/apellido parecido
+        const parecidas = buscarPosiblesClientasDuplicadas(
+            datosClientaAEliminarActual.clienta.Nombre || '',
+            datosClientaAEliminarActual.clienta.Apellido || '',
+            idOrigen
+        ).map(item => item.clienta);
+        const idsParecidas = new Set(parecidas.map(p => String(p.Id_Clienta)));
+        const resto = candidatas.filter(c => !idsParecidas.has(String(c.Id_Clienta)));
+        candidatas = [...parecidas, ...resto];
+    }
+
+    if (candidatas.length === 0) {
+        contenedor.innerHTML = `<div style="padding: 16px; text-align: center; color: #888; font-size: 13px;">No se encontraron otras clientas con ese criterio.</div>`;
+        return;
+    }
+
+    const mostrar = candidatas.slice(0, 40);
+    contenedor.innerHTML = mostrar.map(c => {
+        const esSel = idDestinoSel && String(c.Id_Clienta) === String(idDestinoSel);
+        const nombreCompleto = escaparHtmlTexto(`${c.Nombre || ''} ${c.Apellido || ''}`.trim());
+        const tel = c.Telefono ? `Tel: ${escaparHtmlTexto(c.Telefono)}` : 'Sin teléfono';
+        const ult = formatearFechaCortaUltimoTurno(c.Fecha_Ultimo_Turno);
+        const meta = ult ? `${tel} · Últ. turno: ${ult}` : tel;
+
+        return `
+            <div onclick="seleccionarDestinoUnificar(${Number(c.Id_Clienta)})" style="padding: 10px 12px; border-bottom: 1px solid #f1f5f9; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: ${esSel ? '#eef7ee' : '#fff'};">
+                <div>
+                    <div style="font-weight: 600; color: #222; font-size: 13.5px;">${nombreCompleto}</div>
+                    <div style="font-size: 11.5px; color: #666;">${meta}</div>
+                </div>
+                <span style="font-size: 12px; font-weight: 700; color: ${esSel ? '#245c2a' : 'var(--mostaza)'};">${esSel ? '✓ Seleccionada' : 'Elegir'}</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function seleccionarDestinoUnificar(idDestino) {
+    const clienta = (listaGlobalClientas || []).find(c => String(c.Id_Clienta) === String(idDestino));
+    if (!clienta) return;
+
+    document.getElementById('idClientaDestinoUnificar').value = clienta.Id_Clienta;
+
+    const nombreCompleto = escaparHtmlTexto(`${clienta.Nombre || ''} ${clienta.Apellido || ''}`.trim());
+    const boxSel = document.getElementById('clientaDestinoSeleccionadaBox');
+    if (boxSel) {
+        boxSel.innerHTML = `
+            <span>Historial se traspasará a: <strong>${nombreCompleto}</strong></span>
+            <button type="button" onclick="limpiarDestinoUnificar()" style="background: none; border: none; color: #245c2a; cursor: pointer; font-weight: 700; font-size: 12px; text-decoration: underline;">Cambiar</button>
+        `;
+        boxSel.style.display = 'flex';
+    }
+
+    const btnConfirmar = document.getElementById('btnConfirmarUnificarClienta');
+    if (btnConfirmar) {
+        btnConfirmar.disabled = false;
+        btnConfirmar.style.opacity = '1';
+    }
+
+    const filtroActual = document.getElementById('buscadorClientaDestinoUnificar')?.value || '';
+    renderizarListaDestinoUnificar(filtroActual);
+}
+
+function limpiarDestinoUnificar() {
+    document.getElementById('idClientaDestinoUnificar').value = '';
+    const boxSel = document.getElementById('clientaDestinoSeleccionadaBox');
+    if (boxSel) {
+        boxSel.style.display = 'none';
+        boxSel.innerHTML = '';
+    }
+    const btnConfirmar = document.getElementById('btnConfirmarUnificarClienta');
+    if (btnConfirmar) {
+        btnConfirmar.disabled = true;
+        btnConfirmar.style.opacity = '0.55';
+    }
+    const filtroActual = document.getElementById('buscadorClientaDestinoUnificar')?.value || '';
+    renderizarListaDestinoUnificar(filtroActual);
+}
+
+async function confirmarUnificarYEliminarClienta() {
+    const idOrigen = document.getElementById('idClientaOrigenUnificar')?.value;
+    const idDestino = document.getElementById('idClientaDestinoUnificar')?.value;
+    if (!idOrigen || !idDestino) {
+        mostrarNotificacion("Elegí la clienta destino para continuar.", "warning");
+        return;
+    }
+
+    const btnConfirmar = document.getElementById('btnConfirmarUnificarClienta');
+    if (btnConfirmar) {
+        btnConfirmar.disabled = true;
+        btnConfirmar.textContent = 'Unificando...';
+    }
+
+    try {
+        const res = await fetch(`/api/clientas/${idOrigen}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idDestino: parseInt(idDestino, 10) })
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok) {
+            mostrarNotificacion(data.mensaje || "Clientas unificadas y duplicado eliminado.", "success");
+            cerrarModalUnificarClienta();
+            cerrarModal();
+            await cargarClientas();
+            if (obtenerRolSesion() !== 'Empleada' && typeof inicializarAgendaDiaria === 'function') {
+                await inicializarAgendaDiaria();
+            }
+        } else {
+            mostrarNotificacion(data.error || "No se pudo unificar la clienta.", "error");
+            if (btnConfirmar) {
+                btnConfirmar.disabled = false;
+                btnConfirmar.textContent = 'Unificar y Eliminar';
+            }
+        }
+    } catch (error) {
+        console.error("Error unificando clienta:", error);
+        mostrarNotificacion("Error de conexión con el servidor.", "error");
+        if (btnConfirmar) {
+            btnConfirmar.disabled = false;
+            btnConfirmar.textContent = 'Unificar y Eliminar';
+        }
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const nomInput = document.getElementById('nombreInput');
+    const apeInput = document.getElementById('apellidoInput');
+    if (nomInput) nomInput.addEventListener('input', actualizarAvisoDuplicadosClienta);
+    if (apeInput) apeInput.addEventListener('input', actualizarAvisoDuplicadosClienta);
+
+    const nomExpInput = document.getElementById('nombreExpress');
+    const apeExpInput = document.getElementById('apellidoExpress');
+    if (nomExpInput) nomExpInput.addEventListener('input', actualizarAvisoDuplicadosExpress);
+    if (apeExpInput) apeExpInput.addEventListener('input', actualizarAvisoDuplicadosExpress);
+
+    const buscadorUnif = document.getElementById('buscadorClientaDestinoUnificar');
+    if (buscadorUnif) {
+        buscadorUnif.addEventListener('input', (e) => renderizarListaDestinoUnificar(e.target.value));
+    }
+
+    const modalUnif = document.getElementById('modalUnificarClienta');
+    if (modalUnif) {
+        modalUnif.addEventListener('click', (e) => {
+            if (e.target === modalUnif) cerrarModalUnificarClienta();
+        });
+    }
+
+    // Cerrar panel flotante de coincidencias al hacer clic fuera de él
+    document.addEventListener('click', (e) => {
+        if (!e.target || !e.target.isConnected) return;
+        if (panelDuplicadosClientaAbierto) {
+            const boxClienta = document.getElementById('alertaDuplicadosClienta');
+            if (boxClienta && !boxClienta.contains(e.target)) {
+                panelDuplicadosClientaAbierto = false;
+                actualizarAvisoDuplicadosClienta();
+            }
+        }
+        if (panelDuplicadosExpressAbierto) {
+            const boxExpress = document.getElementById('alertaDuplicadosExpress');
+            if (boxExpress && !boxExpress.contains(e.target)) {
+                panelDuplicadosExpressAbierto = false;
+                actualizarAvisoDuplicadosExpress();
+            }
+        }
+    });
+});
+
 if (inputBuscador) {
     inputBuscador.addEventListener('input', function(evento) {
-        const textoBuscado = evento.target.value.toLowerCase();
+        const textoBuscado = normalizarTextoBusqueda(evento.target.value);
+        const tokens = textoBuscado ? textoBuscado.split(' ').filter(Boolean) : [];
         const elementosClienta = document.querySelectorAll('.item-clienta-busqueda');
         
         elementosClienta.forEach(elemento => {
-            const nombreClienta = elemento.querySelector('.nombre-para-buscar').textContent.toLowerCase();
-            if (nombreClienta.includes(textoBuscado)) {
-                elemento.style.display = ''; 
-            } else {
-                elemento.style.display = 'none'; 
-            }
+            const nombreClienta = normalizarTextoBusqueda(elemento.querySelector('.nombre-para-buscar').textContent);
+            const coincide = tokens.length === 0 || tokens.every(t => nombreClienta.includes(t));
+            elemento.style.display = coincide ? '' : 'none';
         });
     });
 }
@@ -4707,11 +5310,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const inputApe = document.getElementById('apellidoExpress');
         if (inputNom) inputNom.value = nombre;
         if (inputApe) inputApe.value = apellido;
+        if (typeof actualizarAvisoDuplicadosExpress === 'function') {
+            actualizarAvisoDuplicadosExpress();
+        }
         if (inputNom) inputNom.focus();
     };
 
     function renderizarLista(filtro = '') {
         const query = (filtro || '').trim().toLowerCase();
+        const queryNorm = normalizarTextoBusqueda(filtro);
+        const tokensQuery = queryNorm ? queryNorm.split(' ').filter(Boolean) : [];
         dropdownClientas.innerHTML = '';
         indiceResaltado = -1;
 
@@ -4724,11 +5332,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        if (query) {
+        if (tokensQuery.length > 0) {
             itemsFiltrados = listaGlobalClientas.filter(c => {
-                const nombreCompleto = `${c.Nombre || ''} ${c.Apellido || ''}`.toLowerCase();
-                const tel = (c.Telefono || '').toLowerCase();
-                return nombreCompleto.includes(query) || tel.includes(query);
+                const nombreCompletoNorm = normalizarTextoBusqueda(`${c.Nombre || ''} ${c.Apellido || ''}`);
+                const telNorm = normalizarTextoBusqueda(c.Telefono || '');
+                const coincideNombre = tokensQuery.every(t => nombreCompletoNorm.includes(t));
+                const coincideTel = telNorm.includes(queryNorm);
+                return coincideNombre || coincideTel;
             });
         } else {
             itemsFiltrados = [...listaGlobalClientas];

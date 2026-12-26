@@ -607,6 +607,221 @@ app.put('/api/clientas/:id', async (req, res) => {
     }
 });
 
+// Consultar dependencias de una clienta antes de eliminarla (turnos, sellos y alertas)
+app.get('/api/clientas/:id/dependencias', verificarNoEmpleada, async (req, res) => {
+    try {
+        const idClienta = parseInt(req.params.id, 10);
+        if (!Number.isInteger(idClienta) || idClienta <= 0) {
+            return res.status(400).json({ error: "ID de clienta inválido." });
+        }
+
+        let pool = await sql.connect(dbConfig);
+        const resClienta = await pool.request()
+            .input('Id_Clienta', sql.Int, idClienta)
+            .query(`SELECT Id_Clienta, Nombre, Apellido, Telefono FROM Clienta WHERE Id_Clienta = @Id_Clienta`);
+
+        if (resClienta.recordset.length === 0) {
+            return res.status(404).json({ error: "Clienta no encontrada." });
+        }
+
+        const resTurnos = await pool.request()
+            .input('Id_Clienta', sql.Int, idClienta)
+            .query(`SELECT COUNT(*) AS Total FROM Turno WHERE Id_Clienta = @Id_Clienta`);
+
+        const resExtra = await pool.request()
+            .input('Id_Clienta', sql.Int, idClienta)
+            .query(`
+                SELECT
+                    CASE WHEN OBJECT_ID('Sello_Fidelidad', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(*) FROM Sello_Fidelidad WHERE Id_Clienta = @Id_Clienta AND Activo = 1)
+                        ELSE 0 END AS SellosActivos,
+                    CASE WHEN OBJECT_ID('Alerta', 'U') IS NOT NULL
+                        THEN (SELECT COUNT(*) FROM Alerta WHERE Id_Clienta = @Id_Clienta)
+                        ELSE 0 END AS Alertas
+            `);
+
+        res.json({
+            clienta: resClienta.recordset[0],
+            cantidadTurnos: Number(resTurnos.recordset[0]?.Total || 0),
+            cantidadSellosActivos: Number(resExtra.recordset[0]?.SellosActivos || 0),
+            cantidadAlertas: Number(resExtra.recordset[0]?.Alertas || 0)
+        });
+    } catch (error) {
+        console.error("Error consultando dependencias de clienta:", error);
+        res.status(500).json({ error: "Error interno al verificar dependencias de la clienta." });
+    }
+});
+
+// Eliminar una clienta (directo si no tiene turnos, o unificando historial hacia idDestino)
+app.delete('/api/clientas/:id', verificarNoEmpleada, async (req, res) => {
+    const idOrigen = parseInt(req.params.id, 10);
+    const idDestinoRaw = (req.body && req.body.idDestino !== undefined) ? req.body.idDestino : req.query?.idDestino;
+    const tieneDestino = idDestinoRaw !== undefined && idDestinoRaw !== null && String(idDestinoRaw).trim() !== '';
+    const idDestino = tieneDestino ? parseInt(idDestinoRaw, 10) : null;
+
+    if (!Number.isInteger(idOrigen) || idOrigen <= 0) {
+        return res.status(400).json({ error: "ID de clienta inválido." });
+    }
+    if (tieneDestino && (!Number.isInteger(idDestino) || idDestino <= 0 || idDestino === idOrigen)) {
+        return res.status(400).json({ error: "Debés seleccionar una clienta destino válida y distinta a la que se va a eliminar." });
+    }
+
+    let pool;
+    let transaction;
+    try {
+        pool = await sql.connect(dbConfig);
+        transaction = new sql.Transaction(pool);
+        await transaction.begin();
+
+        const reqCheckOrigen = new sql.Request(transaction);
+        const resOrigen = await reqCheckOrigen
+            .input('Id_Origen', sql.Int, idOrigen)
+            .query(`SELECT Id_Clienta, Nombre, Apellido FROM Clienta WHERE Id_Clienta = @Id_Origen`);
+
+        if (resOrigen.recordset.length === 0) {
+            await transaction.rollback();
+            return res.status(404).json({ error: "La clienta que intentás eliminar no existe." });
+        }
+
+        const reqTurnos = new sql.Request(transaction);
+        const resTurnos = await reqTurnos
+            .input('Id_Origen', sql.Int, idOrigen)
+            .query(`SELECT COUNT(*) AS Total FROM Turno WHERE Id_Clienta = @Id_Origen`);
+        const cantidadTurnos = Number(resTurnos.recordset[0]?.Total || 0);
+
+        if (cantidadTurnos > 0 && !tieneDestino) {
+            await transaction.rollback();
+            return res.status(409).json({
+                error: `Esta clienta tiene ${cantidadTurnos} turno(s) registrado(s). Elegí una clienta para unificar su historial antes de eliminarla.`,
+                requiereUnificacion: true,
+                cantidadTurnos
+            });
+        }
+
+        if (tieneDestino) {
+            const reqCheckDestino = new sql.Request(transaction);
+            const resDestino = await reqCheckDestino
+                .input('Id_Destino', sql.Int, idDestino)
+                .query(`SELECT Id_Clienta, Nombre, Apellido FROM Clienta WHERE Id_Clienta = @Id_Destino`);
+
+            if (resDestino.recordset.length === 0) {
+                await transaction.rollback();
+                return res.status(404).json({ error: "La clienta destino seleccionada no existe." });
+            }
+
+            // 1. Traspasar todos los turnos al historial de la clienta destino
+            const reqUpdTurnos = new sql.Request(transaction);
+            await reqUpdTurnos
+                .input('Id_Origen', sql.Int, idOrigen)
+                .input('Id_Destino', sql.Int, idDestino)
+                .query(`UPDATE Turno SET Id_Clienta = @Id_Destino WHERE Id_Clienta = @Id_Origen`);
+
+            // 2. Traspasar alertas asociadas (si existe la tabla Alerta)
+            const reqUpdAlertas = new sql.Request(transaction);
+            await reqUpdAlertas
+                .input('Id_Origen', sql.Int, idOrigen)
+                .input('Id_Destino', sql.Int, idDestino)
+                .query(`
+                    IF OBJECT_ID('Alerta', 'U') IS NOT NULL
+                        UPDATE Alerta SET Id_Clienta = @Id_Destino WHERE Id_Clienta = @Id_Origen;
+                `);
+
+            // 3. Fusionar sellos de fidelidad sin pisar casilleros ocupados (1..10)
+            const reqCheckSellos = new sql.Request(transaction);
+            const resTablaSellos = await reqCheckSellos.query(`SELECT OBJECT_ID('Sello_Fidelidad', 'U') AS TablaId`);
+            if (resTablaSellos.recordset[0]?.TablaId) {
+                const reqSellosOrigen = new sql.Request(transaction);
+                const resSellosOrigen = await reqSellosOrigen
+                    .input('Id_Origen', sql.Int, idOrigen)
+                    .query(`
+                        SELECT Id_Sello, Numero_Slot
+                        FROM Sello_Fidelidad
+                        WHERE Id_Clienta = @Id_Origen AND Activo = 1
+                        ORDER BY Fecha_Sello ASC, Numero_Slot ASC, Id_Sello ASC
+                    `);
+
+                const reqSellosDestino = new sql.Request(transaction);
+                const resSellosDestino = await reqSellosDestino
+                    .input('Id_Destino', sql.Int, idDestino)
+                    .query(`
+                        SELECT Numero_Slot
+                        FROM Sello_Fidelidad
+                        WHERE Id_Clienta = @Id_Destino AND Activo = 1
+                    `);
+
+                const slotsOcupados = new Set(resSellosDestino.recordset.map(r => Number(r.Numero_Slot)));
+
+                for (const sello of resSellosOrigen.recordset) {
+                    let slotLibre = null;
+                    for (let s = 1; s <= 10; s++) {
+                        if (!slotsOcupados.has(s)) {
+                            slotLibre = s;
+                            break;
+                        }
+                    }
+
+                    const reqMoverSello = new sql.Request(transaction);
+                    if (slotLibre !== null) {
+                        slotsOcupados.add(slotLibre);
+                        await reqMoverSello
+                            .input('Id_Sello', sql.Int, sello.Id_Sello)
+                            .input('Id_Destino', sql.Int, idDestino)
+                            .input('Slot_Libre', sql.Int, slotLibre)
+                            .query(`
+                                UPDATE Sello_Fidelidad
+                                SET Id_Clienta = @Id_Destino, Numero_Slot = @Slot_Libre
+                                WHERE Id_Sello = @Id_Sello
+                            `);
+                    } else {
+                        // Si la tarjeta destino ya tiene los 10 casilleros completos, pasa al historial
+                        await reqMoverSello
+                            .input('Id_Sello', sql.Int, sello.Id_Sello)
+                            .input('Id_Destino', sql.Int, idDestino)
+                            .query(`
+                                UPDATE Sello_Fidelidad
+                                SET Id_Clienta = @Id_Destino, Activo = 0
+                                WHERE Id_Sello = @Id_Sello
+                            `);
+                    }
+                }
+
+                // Traspasar también sellos históricos inactivos
+                const reqSellosHist = new sql.Request(transaction);
+                await reqSellosHist
+                    .input('Id_Origen', sql.Int, idOrigen)
+                    .input('Id_Destino', sql.Int, idDestino)
+                    .query(`
+                        UPDATE Sello_Fidelidad
+                        SET Id_Clienta = @Id_Destino
+                        WHERE Id_Clienta = @Id_Origen AND Activo = 0
+                    `);
+            }
+        }
+
+        // Eliminar la ficha duplicada (Alertas y Sellos restantes caen en cascada si hubiera)
+        const reqDelete = new sql.Request(transaction);
+        await reqDelete
+            .input('Id_Origen', sql.Int, idOrigen)
+            .query(`DELETE FROM Clienta WHERE Id_Clienta = @Id_Origen`);
+
+        await transaction.commit();
+
+        res.json({
+            mensaje: tieneDestino
+                ? `Historial unificado (${cantidadTurnos} turno/s traspasado/s) y clienta duplicada eliminada.`
+                : "Clienta eliminada con éxito.",
+            unificada: Boolean(tieneDestino),
+            turnosTransferidos: cantidadTurnos
+        });
+    } catch (error) {
+        if (transaction) {
+            try { await transaction.rollback(); } catch (e) {}
+        }
+        console.error("Error al eliminar/unificar clienta:", error);
+        res.status(500).json({ error: "Error interno al eliminar la clienta." });
+    }
+});
+
 // Obtener el historial estético de una clienta específica
 app.get('/api/clientas/:id/historial', async (req, res) => {
     try {
