@@ -5672,8 +5672,46 @@ async function cargarEmpleadas() {
             `;
             contenedor.innerHTML += tarjetaHTML;
         });
+
+        actualizarContadorYBusquedaEmpleadas();
     } catch (error) {
         console.error("Error conectando con la API de empleadas:", error);
+    }
+}
+
+function actualizarContadorYBusquedaEmpleadas() {
+    const totalEl = document.getElementById('totalEmpleadasRegistradas');
+    const filtradasEl = document.getElementById('contadorEmpleadasFiltradas');
+    const numeroPantallaEl = document.getElementById('numeroEmpleadasEnPantalla');
+    const buscadorEl = document.getElementById('buscadorEmpleadas');
+    const tarjetas = document.querySelectorAll('#contenedorEmpleadas .card');
+
+    const totalRegistradas = tarjetas.length;
+    if (totalEl) {
+        totalEl.textContent = totalRegistradas.toLocaleString('es-AR');
+    }
+
+    const textoBuscado = normalizarTextoBusqueda(buscadorEl ? buscadorEl.value : '');
+    const tokens = textoBuscado ? textoBuscado.split(' ').filter(Boolean) : [];
+
+    let visibles = 0;
+    tarjetas.forEach(tarjeta => {
+        const nombreEl = tarjeta.querySelector('h3');
+        const nombreNorm = normalizarTextoBusqueda(nombreEl ? nombreEl.textContent : '');
+        const coincide = tokens.length === 0 || tokens.every(t => nombreNorm.includes(t));
+        tarjeta.style.display = coincide ? '' : 'none';
+        if (coincide) visibles++;
+    });
+
+    if (filtradasEl) {
+        if (tokens.length > 0) {
+            if (numeroPantallaEl) {
+                numeroPantallaEl.textContent = visibles.toLocaleString('es-AR');
+            }
+            filtradasEl.style.display = 'flex';
+        } else {
+            filtradasEl.style.display = 'none';
+        }
     }
 }
 
@@ -6498,11 +6536,28 @@ function aplicarFiltrosCobros() {
 
 function dibujarTablaCobros(lista) {
     const tbody = document.getElementById('tablaHistorialCobrosBody');
+    const contadorEl = document.getElementById('contadorLiquidacionesSuperiores');
+    const totalEl = document.getElementById('totalLiquidacionesSuperiores');
+
+    const cantidad = Array.isArray(lista) ? lista.length : 0;
+    const totalLiquidado = Array.isArray(lista)
+        ? lista.reduce((acc, liq) => acc + (parseFloat(liq.Monto_Total) || 0), 0)
+        : 0;
+
+    if (contadorEl) {
+        contadorEl.textContent = cantidad === 1
+            ? '1 liquidación en pantalla'
+            : `${cantidad.toLocaleString('es-AR')} liquidaciones en pantalla`;
+    }
+    if (totalEl) {
+        totalEl.textContent = `$${Math.round(totalLiquidado).toLocaleString('es-AR')}`;
+    }
+
     if (!tbody) return;
     
     tbody.innerHTML = '';
 
-    if (lista.length === 0) {
+    if (cantidad === 0) {
         tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:30px; color:#888;">No se encontraron registros de cobro con esos filtros.</td></tr>';
         return;
     }
@@ -6710,18 +6765,8 @@ async function cargarMisPagos() {
 }
 
 if (buscadorEmpleadas) {
-    buscadorEmpleadas.addEventListener('input', function(e) {
-        const textoBuscado = e.target.value.toLowerCase();
-        const tarjetas = document.querySelectorAll('#contenedorEmpleadas .card');
-        
-        tarjetas.forEach(tarjeta => {
-            const nombre = tarjeta.querySelector('h3').textContent.toLowerCase();
-            if (nombre.includes(textoBuscado)) {
-                tarjeta.style.display = '';
-            } else {
-                tarjeta.style.display = 'none';
-            }
-        });
+    buscadorEmpleadas.addEventListener('input', function() {
+        actualizarContadorYBusquedaEmpleadas();
     });
 }
 

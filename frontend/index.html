@@ -380,6 +380,16 @@
 
             <!-- VISTA 1: GESTIÓN DE SALDOS ACTUALES -->
             <div id="vistaSaldosEmpleadas">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: #f4f6f9; border: 1px solid #e3e8ee; border-left: 4px solid var(--mostaza); border-radius: 8px; padding: 9px 16px; margin-bottom: 18px; font-size: 13.5px;">
+                    <div style="display: flex; align-items: baseline; gap: 7px;">
+                        <strong style="color: #333; font-weight: 700;">Empleadas registradas:</strong>
+                        <strong id="totalEmpleadasRegistradas" style="font-size: 16px; font-weight: 700; color: var(--mostaza);">0</strong>
+                    </div>
+                    <div id="contadorEmpleadasFiltradas" style="display: none; align-items: baseline; gap: 6px; color: #555;">
+                        <span style="font-weight: 400;">Empleadas en Pantalla:</span>
+                        <strong id="numeroEmpleadasEnPantalla" style="font-size: 15px; font-weight: 700; color: #555;">0</strong>
+                    </div>
+                </div>
                 <div class="cards-grid" id="contenedorEmpleadas"></div>
             </div>
 
@@ -404,6 +414,14 @@
                     </div>
                 </div>
                 
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #f4f6f9; border: 1px solid #e3e8ee; border-left: 4px solid var(--mostaza); border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; font-size: 13.5px;">
+                    <span id="contadorLiquidacionesSuperiores" style="color: #555; font-weight: 500;">0 liquidaciones en pantalla</span>
+                    <div style="display: flex; align-items: baseline; gap: 8px;">
+                        <span style="color: #333; font-weight: 600;">Total liquidado en pantalla:</span>
+                        <strong id="totalLiquidacionesSuperiores" style="font-size: 16px; color: #856404;">$0</strong>
+                    </div>
+                </div>
+
                 <!-- Tabla del historial -->
                 <div style="overflow-x: auto; border: 1px solid #eee; border-radius: 8px;">
                     <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
@@ -2512,7 +2530,7 @@
     <div id="toastContainer" class="toast-container"></div>
     
     <!-- Script Principal de la SPA (Controlador Front-End) -->
-    <script src="app.js?v=20261227-2"></script>
+    <script src="app.js?v=20261227-3"></script>
 
 </body>
 </html>
