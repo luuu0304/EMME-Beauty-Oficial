@@ -4448,32 +4448,66 @@ async function reiniciarTarjetaDesdePerfil() {
     }
 }
 
-function cambiarVistaClientas(vista) {
-    const vistaTarjetas = document.getElementById('vistaClientasTarjetas');
-    const vistaLista = document.getElementById('vistaClientasListado');
-    const btnTarjetas = document.getElementById('btnVistaTarjetas');
-    const btnLista = document.getElementById('btnVistaLista');
-
-    if (vista === 'tarjetas') {
-        vistaTarjetas.style.display = 'grid'; 
-        vistaLista.style.display = 'none';
-        btnTarjetas.classList.add('active');
-        btnLista.classList.remove('active');
-    } else {
-        vistaTarjetas.style.display = 'none';
-        vistaLista.style.display = 'block';
-        btnLista.classList.add('active');
-        btnTarjetas.classList.remove('active');
-    }
-}
-
 async function cargarClientas() {
     try {
         const respuesta = await fetch('/api/clientas');
         listaGlobalClientas = await respuesta.json();
-        renderizarClientas(listaGlobalClientas);
+        aplicarFiltroClientas();
     } catch (error) {
         console.error("Error conectando con la API de clientas:", error);
+    }
+}
+
+function actualizarContadorYBusquedaClientas() {
+    const totalEl = document.getElementById('totalClientasRegistradas');
+    const filtradasEl = document.getElementById('contadorClientasFiltradas');
+    const numeroPantallaEl = document.getElementById('numeroClientasEnPantalla');
+    const selectRetencion = document.getElementById('filtroRetencionClientas');
+    const buscadorEl = document.getElementById('buscadorClientas');
+    const tbodyLista = document.getElementById('tablaClientasBody');
+
+    const totalRegistradas = Array.isArray(listaGlobalClientas) ? listaGlobalClientas.length : 0;
+    if (totalEl) {
+        totalEl.textContent = totalRegistradas.toLocaleString('es-AR');
+    }
+
+    const textoBuscado = normalizarTextoBusqueda(buscadorEl ? buscadorEl.value : '');
+    const tokens = textoBuscado ? textoBuscado.split(' ').filter(Boolean) : [];
+    const filasClienta = document.querySelectorAll('#tablaClientasBody .item-clienta-busqueda');
+
+    let visibles = 0;
+    filasClienta.forEach(fila => {
+        const celdaNombre = fila.querySelector('.nombre-para-buscar');
+        const nombreNorm = normalizarTextoBusqueda(celdaNombre ? celdaNombre.textContent : '');
+        const coincide = tokens.length === 0 || tokens.every(t => nombreNorm.includes(t));
+        fila.style.display = coincide ? '' : 'none';
+        if (coincide) visibles++;
+    });
+
+    const filaVaciaBusqueda = document.getElementById('filaSinResultadosBusquedaClientas');
+    if (filasClienta.length > 0 && visibles === 0) {
+        if (!filaVaciaBusqueda && tbodyLista) {
+            const tr = document.createElement('tr');
+            tr.id = 'filaSinResultadosBusquedaClientas';
+            tr.innerHTML = `<td colspan="5" style="text-align:center; padding:30px; color:#888;">No hay clientas que coincidan con la búsqueda.</td>`;
+            tbodyLista.appendChild(tr);
+        }
+    } else if (filaVaciaBusqueda) {
+        filaVaciaBusqueda.remove();
+    }
+
+    if (filtradasEl) {
+        const filtroRetencion = selectRetencion ? selectRetencion.value : 'todas';
+        const hayFiltroActivo = (filtroRetencion && filtroRetencion !== 'todas') || tokens.length > 0;
+
+        if (hayFiltroActivo) {
+            if (numeroPantallaEl) {
+                numeroPantallaEl.textContent = visibles.toLocaleString('es-AR');
+            }
+            filtradasEl.style.display = 'flex';
+        } else {
+            filtradasEl.style.display = 'none';
+        }
     }
 }
 
@@ -4503,21 +4537,16 @@ function editarClientaDesdeId(idClienta) {
 }
 
 function renderizarClientas(clientasParaMostrar) {
-    const contenedorTarjetas = document.getElementById('vistaClientasTarjetas');
     const tbodyLista = document.getElementById('tablaClientasBody');
-    
-    if (contenedorTarjetas) contenedorTarjetas.innerHTML = '';
-    if (tbodyLista) tbodyLista.innerHTML = '';
+    if (!tbodyLista) return;
 
     if (clientasParaMostrar.length === 0) {
-        const trVacio = document.createElement('tr');
-        trVacio.innerHTML = `<td colspan="5" style="text-align:center; padding:30px; color:#888;">No hay clientas que coincidan con este filtro.</td>`;
-        if (tbodyLista) tbodyLista.appendChild(trVacio);
-        if (contenedorTarjetas) contenedorTarjetas.innerHTML = '<div style="grid-column: 1 / -1; text-align: center; padding: 30px; color: #888;">No hay clientas que coincidan con este filtro.</div>';
+        tbodyLista.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:30px; color:#888;">No hay clientas que coincidan con este filtro.</td></tr>`;
+        actualizarContadorYBusquedaClientas();
         return;
     }
-    
-    clientasParaMostrar.forEach(clienta => {
+
+    const filasHTML = clientasParaMostrar.map(clienta => {
         let fechaNac = '-';
         if (clienta.Fecha_Nac) {
             const fechaLimpia = String(clienta.Fecha_Nac).split('T')[0];
@@ -4527,33 +4556,8 @@ function renderizarClientas(clientasParaMostrar) {
                 fechaNac = fechaLocal.toLocaleDateString('es-AR', { day: '2-digit', month: 'long' });
             }
         }
-        const iniNombre = (clienta.Nombre || '').trim().charAt(0).toUpperCase();
-        const iniApellido = (clienta.Apellido || '').trim().charAt(0).toUpperCase();
-        const iniciales = (iniNombre + iniApellido) || 'C';
 
-        const tarjetaHTML = `
-            <div class="card item-clienta-busqueda"> 
-                <div class="card-header">
-                    <div class="avatar">${iniciales}</div>
-                    <div class="client-info">
-                        <h3 class="nombre-para-buscar">${clienta.Nombre || ''} ${clienta.Apellido || ''}</h3>
-                        <span>Cumple: ${fechaNac}</span>
-                    </div>
-                </div>
-                <div class="visit-info">
-                    <p>Observación: <strong>${clienta.Observacion || '-'}</strong></p>
-                    <p>Teléfono: <strong>${clienta.Telefono || '-'}</strong></p>
-                </div>
-               <div class="card-actions" style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 15px; justify-content: center; gap: 10px; display: flex;">
-                    <button class="btn-icon" style="color: var(--mostaza); font-weight: bold;" onclick="agendarTurnoDesdeClientaId(${Number(clienta.Id_Clienta)})">+ Turno</button>
-                    <button class="btn-icon" onclick="verPerfilDesdeClientaId(${Number(clienta.Id_Clienta)})">Ver</button>
-                    <button class="btn-icon" onclick="editarClientaDesdeId(${Number(clienta.Id_Clienta)})">Editar</button>
-                </div>
-            </div>
-        `;
-        if (contenedorTarjetas) contenedorTarjetas.innerHTML += tarjetaHTML;
-
-        const filaHTML = `
+        return `
             <tr class="item-clienta-busqueda" style="border-bottom: 1px solid #eee;">
                 <td style="padding: 11px 14px; font-weight: bold; color: #333;" class="nombre-para-buscar">${clienta.Nombre || ''} ${clienta.Apellido || ''}</td>
                 <td style="padding: 11px 14px;">${clienta.Telefono || '-'}</td>
@@ -4566,8 +4570,10 @@ function renderizarClientas(clientasParaMostrar) {
                 </td>
             </tr>
         `;
-        if (tbodyLista) tbodyLista.innerHTML += filaHTML;
-    });
+    }).join('');
+
+    tbodyLista.innerHTML = filasHTML;
+    actualizarContadorYBusquedaClientas();
 }
 
 function aplicarFiltroClientas() {
@@ -5230,16 +5236,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 if (inputBuscador) {
-    inputBuscador.addEventListener('input', function(evento) {
-        const textoBuscado = normalizarTextoBusqueda(evento.target.value);
-        const tokens = textoBuscado ? textoBuscado.split(' ').filter(Boolean) : [];
-        const elementosClienta = document.querySelectorAll('.item-clienta-busqueda');
-        
-        elementosClienta.forEach(elemento => {
-            const nombreClienta = normalizarTextoBusqueda(elemento.querySelector('.nombre-para-buscar').textContent);
-            const coincide = tokens.length === 0 || tokens.every(t => nombreClienta.includes(t));
-            elemento.style.display = coincide ? '' : 'none';
-        });
+    inputBuscador.addEventListener('input', function() {
+        actualizarContadorYBusquedaClientas();
     });
 }
 

@@ -324,16 +324,22 @@
              -------------------------------------------------- -->
         <div id="seccionClientas" style="display: none;">
             
-            <!-- Sub-navegación y Filtro de Retención -->
-            <div style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
+            <!-- Contador y Filtro de Retención -->
+            <div style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: stretch; flex-wrap: wrap; gap: 15px;">
                 
-                <div style="display: flex; gap: 10px;">
-                    <button id="btnVistaTarjetas" class="btn-tab" onclick="cambiarVistaClientas('tarjetas')">Vista Tarjetas</button>
-                    <button id="btnVistaLista" class="btn-tab active" onclick="cambiarVistaClientas('lista')">Vista Lista</button>
+                <div style="flex: 1; min-width: 260px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: #f4f6f9; border: 1px solid #e3e8ee; border-left: 4px solid var(--mostaza); border-radius: 8px; padding: 9px 16px; font-size: 13.5px;">
+                    <div style="display: flex; align-items: baseline; gap: 7px;">
+                        <strong style="color: #333; font-weight: 700;">Clientas registradas:</strong>
+                        <strong id="totalClientasRegistradas" style="font-size: 16px; font-weight: 700; color: var(--mostaza);">0</strong>
+                    </div>
+                    <div id="contadorClientasFiltradas" style="display: none; align-items: baseline; gap: 6px; color: #555;">
+                        <span style="font-weight: 400;">Clientas en Pantalla:</span>
+                        <strong id="numeroClientasEnPantalla" style="font-size: 15px; font-weight: 700; color: #555;">0</strong>
+                    </div>
                 </div>
                 
                 <!-- Filtro Inteligente (Algoritmo para detectar ausencias) -->
-                <div style="display: flex; align-items: center; gap: 10px; background: white; padding: 5px 10px; border-radius: 8px; border: 1px solid #e0e0e0;">
+                <div style="flex-shrink: 0; display: flex; align-items: center; gap: 10px; background: white; padding: 5px 10px; border-radius: 8px; border: 1px solid #e0e0e0;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
                     <select id="filtroRetencionClientas" onchange="aplicarFiltroClientas()" style="border: none; outline: none; background-color: transparent; font-size: 14px; color: #333; cursor: pointer; padding: 4px 10px 4px 4px;">
                         <option value="todas">Todas las clientas</option>
@@ -344,9 +350,6 @@
                     </select>
                 </div>
             </div>
-
-            <!-- VISTA TARJETAS (Cards) -->
-            <div id="vistaClientasTarjetas" class="cards-grid" style="display: none;"></div>
 
             <!-- VISTA LISTA (Tabla) -->
             <div id="vistaClientasListado" style="display: block; overflow-x: auto;">
@@ -2509,7 +2512,7 @@
     <div id="toastContainer" class="toast-container"></div>
     
     <!-- Script Principal de la SPA (Controlador Front-End) -->
-    <script src="app.js?v=20261226-3"></script>
+    <script src="app.js?v=20261227-2"></script>
 
 </body>
 </html>
