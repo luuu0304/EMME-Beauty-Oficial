@@ -1833,14 +1833,17 @@ function enfocarHoraActual() {
     const vistaDiaria = document.getElementById('vistaDiaria');
     if (vistaDiaria && vistaDiaria.style.display !== 'none') {
         const contenedorDiario = document.querySelector('#vistaDiaria .agenda-container');
+        if (contenedorDiario) contenedorDiario.scrollLeft = 0;
         const filasDiarias = document.querySelectorAll('#agendaBody .agenda-row');
+        filasDiarias.forEach(f => f.classList.remove('fila-hora-actual'));
         
         for (let fila of filasDiarias) {
             const colHora = fila.querySelector('.hora-col');
             if (colHora && colHora.textContent.trim() === horaStr) {
-                contenedorDiario.scrollTo({ top: fila.offsetTop - 50, behavior: 'smooth' });
-                fila.style.backgroundColor = '#fffaf0';
-                fila.style.borderLeft = '3px solid var(--mostaza)';
+                fila.classList.add('fila-hora-actual');
+                if (contenedorDiario) {
+                    contenedorDiario.scrollTo({ top: Math.max(0, fila.offsetTop - 50), left: 0, behavior: 'smooth' });
+                }
                 break;
             }
         }
@@ -1849,18 +1852,160 @@ function enfocarHoraActual() {
     const vistaSemanal = document.getElementById('vistaSemanal');
     if (vistaSemanal && vistaSemanal.style.display !== 'none') {
         const contenedorSemanal = document.querySelector('#vistaSemanal .agenda-container');
-        const filasSemanales = document.querySelectorAll('#agendaSemanalBody > div'); 
+        if (contenedorSemanal && window.innerWidth > 768) contenedorSemanal.scrollLeft = 0;
+        const filasSemanales = document.querySelectorAll('#agendaSemanalBody > div');
+        filasSemanales.forEach(f => f.classList.remove('fila-hora-actual'));
         
         for (let fila of filasSemanales) {
             const colHora = fila.querySelector('.hora-col');
             if (colHora && colHora.textContent.trim() === horaStr) {
-                contenedorSemanal.scrollTo({ top: fila.offsetTop - 50, behavior: 'smooth' });
-                fila.style.backgroundColor = '#fffaf0';
                 fila.classList.add('fila-hora-actual');
+                if (contenedorSemanal) {
+                    contenedorSemanal.scrollTo({ top: Math.max(0, fila.offsetTop - 50), left: 0, behavior: 'smooth' });
+                }
                 break;
             }
         }
     }
+}
+
+const ALTO_BLOQUE_AGENDA_PX = 42;
+let turnosActivosDiaActual = [];
+
+function actualizarDesglosePendientesYCobrados(listaTurnos = []) {
+    const pendientesEl = document.getElementById('totalTurnosPendientesAgenda');
+    const cobradosEl = document.getElementById('totalTurnosCobradosAgenda');
+    const arr = Array.isArray(listaTurnos) ? listaTurnos : [];
+    const cobrados = arr.filter(t => t.Estado === 'Pagado').length;
+    const pendientes = arr.length - cobrados;
+
+    if (pendientesEl) pendientesEl.textContent = pendientes.toLocaleString('es-AR');
+    if (cobradosEl) cobradosEl.textContent = cobrados.toLocaleString('es-AR');
+}
+
+function actualizarContadorAgendaDiaria() {
+    const labelPrincipal = document.getElementById('labelPrincipalTurnosAgenda');
+    const totalEl = document.getElementById('totalTurnosDiaAgenda');
+    const secContenedor = document.getElementById('contadorTurnosSecundarioAgenda');
+    const secLabel = document.getElementById('labelTurnosSecundarioAgenda');
+    const secNumero = document.getElementById('numeroTurnosSecundarioAgenda');
+
+    if (labelPrincipal) labelPrincipal.textContent = 'Turnos del día:';
+
+    const lista = Array.isArray(turnosActivosDiaActual) ? turnosActivosDiaActual : [];
+    if (totalEl) {
+        totalEl.textContent = lista.length.toLocaleString('es-AR');
+    }
+    actualizarDesglosePendientesYCobrados(lista);
+
+    if (!secContenedor) return;
+
+    if (filtroAgendaActual && filtroAgendaActual !== 'Todo') {
+        const areaBuscada = filtroAgendaActual.toLowerCase();
+        const idsVisibles = new Set(
+            (empleadasAgendaGlobal || [])
+                .filter(emp => ((emp.Areas || '').toLowerCase()).includes(areaBuscada))
+                .map(emp => String(emp.Id_Empleada))
+        );
+        const visibles = lista.filter(t => idsVisibles.has(String(t.Id_Empleada))).length;
+        if (secLabel) secLabel.textContent = 'En pantalla:';
+        if (secNumero) secNumero.textContent = visibles.toLocaleString('es-AR');
+        secContenedor.style.display = 'inline-flex';
+    } else {
+        secContenedor.style.display = 'none';
+    }
+}
+
+function actualizarContadorAgendaSemanal(turnosSemana = []) {
+    const labelPrincipal = document.getElementById('labelPrincipalTurnosAgenda');
+    const totalEl = document.getElementById('totalTurnosDiaAgenda');
+    const secContenedor = document.getElementById('contadorTurnosSecundarioAgenda');
+
+    if (labelPrincipal) labelPrincipal.textContent = 'En la semana:';
+
+    const listaSemana = Array.isArray(turnosSemana) ? turnosSemana : [];
+    if (totalEl) {
+        totalEl.textContent = listaSemana.length.toLocaleString('es-AR');
+    }
+    actualizarDesglosePendientesYCobrados(listaSemana);
+
+    if (secContenedor) {
+        secContenedor.style.display = 'none';
+    }
+}
+
+function escaparTextoTarjetaTurno(texto) {
+    return String(texto || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function dividirTextoEnDosFilas(texto) {
+    const limpio = String(texto || '').trim();
+    if (!limpio) return '';
+    const palabras = limpio.split(/\s+/).filter(Boolean);
+    if (palabras.length <= 1) {
+        return escaparTextoTarjetaTurno(limpio);
+    }
+
+    let mejorCorte = 1;
+    let menorDiferencia = Infinity;
+    for (let i = 1; i < palabras.length; i++) {
+        const izq = palabras.slice(0, i).join(' ');
+        const der = palabras.slice(i).join(' ');
+        const diff = Math.abs(izq.length - der.length);
+        if (diff < menorDiferencia) {
+            menorDiferencia = diff;
+            mejorCorte = i;
+        }
+    }
+
+    const fila1 = escaparTextoTarjetaTurno(palabras.slice(0, mejorCorte).join(' '));
+    const fila2 = escaparTextoTarjetaTurno(palabras.slice(mejorCorte).join(' '));
+    return `${fila1}<br>${fila2}`;
+}
+
+function construirContenidoTarjetaTurno(turno, esCorto = false) {
+    let badgeColorBg = '#ffeeba';
+    let badgeColorText = '#856404';
+    let textoEstado = turno.Estado || 'Pendiente';
+
+    if (textoEstado === 'Pagado') {
+        badgeColorBg = '#d4edda';
+        badgeColorText = '#155724';
+    } else if (textoEstado === 'En progreso') {
+        badgeColorBg = '#cce5ff';
+        badgeColorText = '#004085';
+    } else if (textoEstado === 'Cancelado') {
+        badgeColorBg = '#f8d7da';
+        badgeColorText = '#721c24';
+    }
+
+    const nombreClienta = turno.Nombre_Clienta || 'Clienta';
+    const nombreServicio = turno.Nombre_Servicio || 'Servicio';
+    const estadoSeguro = escaparTextoTarjetaTurno(textoEstado);
+
+    if (esCorto) {
+        return `
+            <div style="display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; overflow: hidden;">
+                <span class="turno-titulo" style="font-size: 11px; flex: 0 1 auto;">${escaparTextoTarjetaTurno(nombreClienta)}</span>
+                <span style="flex-shrink: 0; font-size: 8.5px; font-weight: 700; background: ${badgeColorBg}; color: ${badgeColorText}; padding: 1px 5px; border-radius: 8px; border: 1px solid ${badgeColorText}40; line-height: 1.2;">${estadoSeguro}</span>
+            </div>
+            <div class="turno-detalle" style="font-size: 10px; margin-top: 0;">${escaparTextoTarjetaTurno(nombreServicio)}</div>
+        `;
+    }
+
+    return `
+        <div class="turno-titulo">${dividirTextoEnDosFilas(nombreClienta)}</div>
+        <div class="turno-detalle">${dividirTextoEnDosFilas(nombreServicio)}</div>
+        <div style="margin-top: 3px;">
+            <span style="display: inline-block; font-size: 9px; font-weight: 700; background: ${badgeColorBg}; color: ${badgeColorText}; padding: 1.5px 7px; border-radius: 10px; border: 1px solid ${badgeColorText}40; letter-spacing: 0.2px; line-height: 1.15;">
+                ${estadoSeguro}
+            </span>
+        </div>
+    `;
 }
 
 async function actualizarGrillaDiaria() {
@@ -1875,6 +2020,8 @@ async function actualizarGrillaDiaria() {
     agendaBody.innerHTML = ''; 
 
     if (!horarioHoy || !horarioHoy.Laborable) {
+        turnosActivosDiaActual = [];
+        actualizarContadorAgendaDiaria();
         agendaBody.innerHTML = `
             <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px; color: #dc3545; background: #fff8f8; border-radius: 8px; width: 100%; border: 1px dashed #f5c6cb;">
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom: 12px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
@@ -1902,18 +2049,18 @@ async function actualizarGrillaDiaria() {
 
         if (ultimoMinuto !== -1 && (minActual - ultimoMinuto) > 30) {
             let divSiesta = document.createElement('div');
-            divSiesta.style.padding = '20px';
+            divSiesta.style.padding = '8px 12px';
             divSiesta.style.backgroundColor = '#fcfcfc';
             divSiesta.style.textAlign = 'center';
             divSiesta.style.color = '#aaa';
-            divSiesta.style.fontSize = '12px';
+            divSiesta.style.fontSize = '11.5px';
             divSiesta.style.fontStyle = 'italic';
             divSiesta.style.borderBottom = '1px solid #eee';
             divSiesta.style.width = '100%';
             divSiesta.style.display = 'block'; 
             divSiesta.innerHTML = `
-                <div style="display: flex; align-items: center; justify-content: center; gap: 8px;">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                <div style="display: flex; align-items: center; justify-content: center; gap: 6px;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                     <span>Horario de corte / Descanso</span>
                 </div>
             `;
@@ -1950,6 +2097,9 @@ async function actualizarGrillaDiaria() {
     await cargarTurnosAgenda();
     filtrarAgendaPorArea(filtroAgendaActual);
 
+    const contenedorDiario = document.querySelector('#vistaDiaria .agenda-container');
+    if (contenedorDiario) contenedorDiario.scrollLeft = 0;
+
     const hoyObj = new Date();
     const fechaHoy = `${hoyObj.getFullYear()}-${String(hoyObj.getMonth() + 1).padStart(2, '0')}-${String(hoyObj.getDate()).padStart(2, '0')}`;
     if (inputFecha.value === fechaHoy) {
@@ -1978,6 +2128,11 @@ function filtrarAgendaPorArea(areaSeleccionada) {
                 celda.style.display = debeMostrar ? '' : 'none';
             });
         });
+    }
+
+    const vistaDiaria = document.getElementById('vistaDiaria');
+    if (!vistaDiaria || vistaDiaria.style.display !== 'none') {
+        actualizarContadorAgendaDiaria();
     }
 }
 
@@ -2135,13 +2290,15 @@ async function cargarTurnosSemana() {
             const respuesta = await fetch(`/api/turnos/fecha/${fechaStr}`);
             if (respuesta.ok) {
                 const turnosDia = await respuesta.json();
-                todosLosTurnos.push(...turnosDia.filter(t => t.Estado !== 'Cancelado')); 
+                let activosDia = turnosDia.filter(t => t.Estado !== 'Cancelado');
+                if (rolUsuario === 'Empleada' && idEmpleadaLogueada) {
+                    activosDia = activosDia.filter(t => t.Id_Empleada === idEmpleadaLogueada);
+                }
+                todosLosTurnos.push(...activosDia); 
             }
         }
 
-        if (rolUsuario === 'Empleada' && idEmpleadaLogueada) {
-            todosLosTurnos = todosLosTurnos.filter(t => t.Id_Empleada === idEmpleadaLogueada);
-        }
+        actualizarContadorAgendaSemanal(todosLosTurnos);
 
         todosLosTurnos.forEach(turno => {
             const fechaObj = new Date(turno.Fecha_Hora);
@@ -2166,42 +2323,16 @@ async function cargarTurnosSemana() {
             if (cantidad > 0) {
                 if (rolUsuario === 'Empleada') {
                     turnos.forEach(turno => {
-                        const alturaPixeles = (turno.Duracion_Minutos || 30) * 2;
+                        const duracionMin = Number(turno.Duracion_Minutos || 30);
+                        const alturaPixeles = Math.round((duracionMin / 30) * ALTO_BLOQUE_AGENDA_PX);
+                        const esCorto = duracionMin <= 30;
                         const tarjeta = document.createElement('div');
-                        tarjeta.className = 'turno-card';
+                        tarjeta.className = esCorto ? 'turno-card turno-corto' : 'turno-card';
                         tarjeta.style.height = `${alturaPixeles}px`;
-                        tarjeta.style.cursor = 'pointer';
                         tarjeta.style.textAlign = 'center';
 
-                        let badgeColorBg = '#ffeeba';
-                        let badgeColorText = '#856404';
-                        let textoEstado = turno.Estado || 'Pendiente';
-
-                        if (textoEstado === 'Pagado') {
-                            badgeColorBg = '#d4edda';
-                            badgeColorText = '#155724';
-                        } else if (textoEstado === 'En progreso') {
-                            badgeColorBg = '#cce5ff';
-                            badgeColorText = '#004085';
-                        } else if (textoEstado === 'Cancelado') {
-                            badgeColorBg = '#f8d7da';
-                            badgeColorText = '#721c24';
-                        }
-
-                        const badgeHTML = `
-                            <div style="margin-top: 5px;">
-                                <span style="display: inline-block; font-size: 10px; font-weight: 700; background: ${badgeColorBg}; color: ${badgeColorText}; padding: 3px 8px; border-radius: 12px; border: 1px solid ${badgeColorText}40; letter-spacing: 0.3px;">
-                                    ${textoEstado}
-                                </span>
-                            </div>
-                        `;
-
                         const esRolEmpleada = (rolUsuario === 'Empleada');
-                        tarjeta.innerHTML = `
-                            <div class="turno-titulo" style="font-weight: 600; color: #333; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Clienta || 'Clienta'}</div>
-                            <div class="turno-detalle" style="color: #666; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Servicio || 'Servicio'}</div>
-                            ${badgeHTML}
-                        `;
+                        tarjeta.innerHTML = construirContenidoTarjetaTurno(turno, esCorto);
                         
                         tarjeta.style.cursor = esRolEmpleada ? 'default' : 'pointer';
 
@@ -2227,19 +2358,19 @@ async function cargarTurnosSemana() {
                     });
                 } else {
                     const boton = document.createElement('button');
-                    boton.style.width = '90%';
-                    boton.style.padding = '5px';
+                    boton.style.width = '92%';
+                    boton.style.padding = '3px 6px';
                     boton.style.backgroundColor = '#fdf3e1';
                     boton.style.border = '1px solid #f6c23e';
                     boton.style.borderRadius = '6px';
                     boton.style.cursor = 'pointer';
                     boton.style.fontWeight = 'bold';
                     boton.style.color = '#d69e2e';
-                    boton.style.fontSize = '12px';
-                    boton.style.boxShadow = '0 2px 4px rgba(0,0,0,0.05)';
+                    boton.style.fontSize = '11.5px';
+                    boton.style.boxShadow = '0 1px 3px rgba(0,0,0,0.05)';
                     
                     boton.innerHTML = `
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="vertical-align: middle; margin-right: 4px; margin-bottom: 2px;">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style="vertical-align: middle; margin-right: 3px; margin-bottom: 2px;">
                             <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/>
                         </svg>
                         ${cantidad} Turno${cantidad > 1 ? 's' : ''}
@@ -2375,7 +2506,7 @@ async function inicializarAgendaSemanal() {
     const hoyObj = new Date();
     const fechaHoy = `${hoyObj.getFullYear()}-${String(hoyObj.getMonth() + 1).padStart(2, '0')}-${String(hoyObj.getDate()).padStart(2, '0')}`;
 
-    let htmlHeader = `<div class="hora-col" style="padding: 15px; border-right: 1px solid #eee;">Hora</div>`;
+    let htmlHeader = `<div class="hora-col" style="padding: 8px 4px; border-right: 1px solid #eee;">Hora</div>`;
     const nombresDias = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
     const fechasDiasSemana = {};
     
@@ -2390,9 +2521,9 @@ async function inicializarAgendaSemanal() {
         const claseHeaderHoy = fechaDiaStr === fechaHoy ? 'dia-actual-header' : '';
         
         htmlHeader += `
-            <div class="${claseHeaderHoy}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 15px; border-right: 1px solid #eee;">
+            <div class="${claseHeaderHoy}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8px 6px; border-right: 1px solid #eee; font-size: 13px;">
                 <span>${nombresDias[i]}</span>
-                <span class="fecha-sub-header" style="font-size: 12px; font-weight: normal; color: #666; margin-top: 4px;">${diaNum}/${mesNum}</span>
+                <span class="fecha-sub-header" style="font-size: 11.5px; font-weight: normal; color: #666; margin-top: 2px;">${diaNum}/${mesNum}</span>
             </div>
         `;
     }
@@ -2434,18 +2565,18 @@ async function inicializarAgendaSemanal() {
 
         if (horarioRef.Hora_Apertura_2) {
             let divSiesta = document.createElement('div');
-            divSiesta.style.padding = '20px';
+            divSiesta.style.padding = '8px 12px';
             divSiesta.style.backgroundColor = '#fcfcfc';
             divSiesta.style.textAlign = 'center';
             divSiesta.style.color = '#aaa';
-            divSiesta.style.fontSize = '12px';
+            divSiesta.style.fontSize = '11.5px';
             divSiesta.style.fontStyle = 'italic';
             divSiesta.style.borderBottom = '1px solid #eee';
             divSiesta.style.width = '100%';
             divSiesta.style.display = 'block'; 
             divSiesta.innerHTML = `
-                <div style="display: flex; align-items: center; justify-content: center; gap: 8px;">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                <div style="display: flex; align-items: center; justify-content: center; gap: 6px;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                     <span>Horario de corte / Descanso</span>
                 </div>
             `;
@@ -2464,19 +2595,19 @@ function crearFilaSemanal(hora, fechasDiasSemana = {}, fechaHoy = '') {
     const esHoraEnPunto = hora.endsWith(':00');
     fila.className = esHoraEnPunto ? 'hora-en-punto' : '';
     fila.style.display = 'grid';
-    fila.style.gridTemplateColumns = '80px repeat(6, 1fr)'; 
+    fila.style.gridTemplateColumns = '58px repeat(6, 1fr)'; 
     fila.style.borderBottom = '1px solid #eee';
     if (esHoraEnPunto) {
         fila.style.borderTop = '1px solid #ddd';
     }
-    fila.style.minHeight = '60px';
+    fila.style.minHeight = `${ALTO_BLOQUE_AGENDA_PX}px`;
 
-    let htmlFila = `<div class="hora-col" style="padding: 15px; border-right: 1px solid #eee;">${hora}</div>`;
+    let htmlFila = `<div class="hora-col" style="padding: 4px; border-right: 1px solid #eee;">${hora}</div>`;
 
     for (let dia = 1; dia <= 6; dia++) {
         const fechaDia = fechasDiasSemana[dia] || '';
         const claseDiaActual = (fechaHoy && fechaDia === fechaHoy) ? ' dia-actual' : '';
-        htmlFila += `<div id="celda-sem-${dia}-${hora}" class="celda-semanal agenda-celda${claseDiaActual}" data-dia="${dia}" data-fecha="${fechaDia}" data-hora="${hora}" title="Click para agendar turno (${hora} hs)" style="padding: 15px; border-right: 1px solid #eee; min-height: 60px; display: flex; justify-content: center; align-items: center; position: relative;"></div>`;
+        htmlFila += `<div id="celda-sem-${dia}-${hora}" class="celda-semanal agenda-celda${claseDiaActual}" data-dia="${dia}" data-fecha="${fechaDia}" data-hora="${hora}" title="Click para agendar turno (${hora} hs)" style="padding: 3px 4px; border-right: 1px solid #eee; min-height: ${ALTO_BLOQUE_AGENDA_PX}px; display: flex; justify-content: center; align-items: center; position: relative;"></div>`;
     }
     
     fila.innerHTML = htmlFila;
@@ -2512,6 +2643,8 @@ async function cargarTurnosAgenda() {
 
         // Solo dibujamos los turnos activos en la grilla (los cancelados dejan el hueco libre)
         const turnosActivos = turnos.filter(t => t.Estado !== 'Cancelado');
+        turnosActivosDiaActual = turnosActivos;
+        actualizarContadorAgendaDiaria();
 
         turnosActivos.forEach(turno => {
             const fechaObj = new Date(turno.Fecha_Hora);
@@ -2534,11 +2667,12 @@ async function cargarTurnosAgenda() {
 
             if (celdaDestino) {
                 celdaDestino.style.position = 'relative'; 
-                const alturaPixeles = duracionMin * 2; 
+                const alturaPixeles = Math.round((duracionMin / 30) * ALTO_BLOQUE_AGENDA_PX);
+                const esCorto = duracionMin <= 30;
 
                 const esRolEmpleada = (rolUsuario === 'Empleada');
                 const tarjeta = document.createElement('div');
-                tarjeta.className = 'turno-card';
+                tarjeta.className = esCorto ? 'turno-card turno-corto' : 'turno-card';
                 tarjeta.style.height = `${alturaPixeles}px`;
                 tarjeta.style.cursor = esRolEmpleada ? 'default' : 'pointer';
 
@@ -2562,37 +2696,7 @@ async function cargarTurnosAgenda() {
                     );
                 };
 
-                // --- NUEVA LÓGICA DE SEMÁFORO VISUAL ---
-                let badgeColorBg = '#ffeeba'; // Amarillo por defecto (Pendiente)
-                let badgeColorText = '#856404';
-                let textoEstado = turno.Estado || 'Pendiente';
-
-                if (textoEstado === 'Pagado') {
-                    badgeColorBg = '#d4edda'; // Verde
-                    badgeColorText = '#155724';
-                } else if (textoEstado === 'En progreso') {
-                    badgeColorBg = '#cce5ff'; // Azul
-                    badgeColorText = '#004085';
-                } else if (textoEstado === 'Cancelado') {
-                    badgeColorBg = '#f8d7da'; // Rojo
-                    badgeColorText = '#721c24';
-                }
-
-                // Armamos el HTML del globito de estado
-                const badgeHTML = `
-                    <div style="margin-top: 5px;">
-                        <span style="display: inline-block; font-size: 10px; font-weight: 700; background: ${badgeColorBg}; color: ${badgeColorText}; padding: 3px 8px; border-radius: 12px; border: 1px solid ${badgeColorText}40; letter-spacing: 0.3px;">
-                            ${textoEstado}
-                        </span>
-                    </div>
-                `;
-
-                // Inyectamos el título, el detalle y ahora el nuevo badge
-                tarjeta.innerHTML = `
-                    <div class="turno-titulo" style="font-weight: 600; color: #333; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Clienta || 'Clienta'}</div>
-                    <div class="turno-detalle" style="color: #666; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${turno.Nombre_Servicio || 'Servicio'}</div>
-                    ${badgeHTML}
-                `;
+                tarjeta.innerHTML = construirContenidoTarjetaTurno(turno, esCorto);
 
                 celdaDestino.appendChild(tarjeta);
             }

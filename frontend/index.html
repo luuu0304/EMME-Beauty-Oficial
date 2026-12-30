@@ -10,7 +10,7 @@
 
     <!-- Fuentes y Estilos Base -->
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=20261211-4">
+    <link rel="stylesheet" href="styles.css?v=20261230-3">
 
     <!-- LIBRERÍAS EXTERNAS -->
     <!-- FullCalendar (Motor visual de la agenda) -->
@@ -254,38 +254,57 @@
              3.1. SECCIÓN: TURNOS Y AGENDA
              -------------------------------------------------- -->
         <div id="seccionTurnos" class="seccion-activa">
-            <div class="header-seccion" style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px;">
-                <div>
-                    <h2>Vistas de la Agenda</h2>
-                    <div style="margin-top: 15px; display: flex; gap: 10px;">
-                        <button id="btnVistaDiaria" class="btn-tab active" onclick="cambiarVistaAgenda('diaria')">Agenda Diaria</button>
-                        <button id="btnVistaSemanal" class="btn-tab" onclick="cambiarVistaAgenda('semanal')">Agenda Semanal</button>
+            <div class="header-seccion header-seccion-turnos" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 10px;">
+                <div class="tabs-agenda-grupo" style="display: flex; gap: 8px; flex-shrink: 0;">
+                    <button id="btnVistaDiaria" class="btn-tab active" onclick="cambiarVistaAgenda('diaria')">Agenda Diaria</button>
+                    <button id="btnVistaSemanal" class="btn-tab" onclick="cambiarVistaAgenda('semanal')">Agenda Semanal</button>
+                </div>
+
+                <!-- Contador inteligente de turnos (mismo estilo que Clientas / Empleadas / Ingresos) -->
+                <div id="barraContadorTurnosAgenda" style="flex: 1; min-width: 260px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; background: #f4f6f9; border: 1px solid #e3e8ee; border-left: 4px solid var(--mostaza); border-radius: 8px; padding: 8px 16px; font-size: 13.5px;">
+                    <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
+                        <div style="display: flex; align-items: baseline; gap: 6px;">
+                            <strong id="labelPrincipalTurnosAgenda" style="color: #333; font-weight: 700;">Turnos del día:</strong>
+                            <strong id="totalTurnosDiaAgenda" style="font-size: 16px; font-weight: 700; color: var(--mostaza);">0</strong>
+                        </div>
+                        <div id="contadorTurnosSecundarioAgenda" style="display: none; align-items: baseline; gap: 4px; color: #666; font-size: 12.5px;">
+                            <span>(</span><span id="labelTurnosSecundarioAgenda">En pantalla:</span>
+                            <strong id="numeroTurnosSecundarioAgenda" style="font-weight: 700; color: #555;">0</strong><span>)</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; align-items: baseline; gap: 6px;">
+                        <span style="color: #444; font-weight: 600;">Pendientes:</span>
+                        <strong id="totalTurnosPendientesAgenda" style="font-size: 15.5px; font-weight: 700; color: #856404;">0</strong>
+                    </div>
+                    <div style="display: flex; align-items: baseline; gap: 6px;">
+                        <span style="color: #444; font-weight: 600;">Cobrados:</span>
+                        <strong id="totalTurnosCobradosAgenda" style="font-size: 15.5px; font-weight: 700; color: #28a745;">0</strong>
                     </div>
                 </div>
             </div>
 
             <!-- Controles Generales de la Agenda -->
-            <div class="barra-controles-agenda" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+            <div class="barra-controles-agenda" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                 <!-- Navegación de Fechas -->
-                <div class="controles-agenda" style="display: flex; align-items: center; gap: 10px; background: white; padding: 10px 15px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
+                <div class="controles-agenda" style="display: flex; align-items: center; gap: 8px; background: white; padding: 6px 12px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
                     <button class="btn-icon" id="btnDiaAnterior" title="Anterior">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
                     </button>
                     
-                    <input type="date" id="fechaAgendaInput" style="padding: 8px; border: 1px solid #ccc; border-radius: 8px; font-family: inherit;">
+                    <input type="date" id="fechaAgendaInput" style="padding: 5px 8px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; font-size: 13.5px;">
                     
                     <button class="btn-icon" id="btnDiaSiguiente" title="Siguiente">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
                     </button>
                 </div>
                 
                 <!-- Filtros por Especialidad/Área -->
-                <div id="filtrosEspecialidad" style="display: flex; gap: 10px; padding: 10px 15px; background: white; border-radius: 8px; align-items: center; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--mostaza, #d4af37);">
+                <div id="filtrosEspecialidad" style="display: flex; gap: 8px; padding: 6px 12px; background: white; border-radius: 8px; align-items: center; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--mostaza, #d4af37);">
                         <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
                     </svg>
-                    <label for="selectFiltroArea" style="font-weight: 500; font-size: 14px; color: #444; margin: 0; white-space: nowrap;">Filtrar por:</label>
-                    <select id="selectFiltroArea" onchange="filtrarAgendaPorArea(this.value)" style="padding: 8px 12px; border: 1px solid #ccc; border-radius: 8px; font-family: inherit; font-size: 14px; background-color: #fff; color: #333; cursor: pointer; outline: none; min-width: 170px;">
+                    <label for="selectFiltroArea" style="font-weight: 500; font-size: 13.5px; color: #444; margin: 0; white-space: nowrap;">Filtrar por:</label>
+                    <select id="selectFiltroArea" onchange="filtrarAgendaPorArea(this.value)" style="padding: 5px 10px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; font-size: 13.5px; background-color: #fff; color: #333; cursor: pointer; outline: none; min-width: 155px;">
                         <option value="Todo">Todo</option>
                     </select>
                 </div>
@@ -293,8 +312,8 @@
 
             <!-- VISTA 1: AGENDA DIARIA -->
             <div id="vistaDiaria" style="display: block;">
-                <div class="agenda-container" style="background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); overflow-y: auto; overflow-x: auto; max-height: 65vh; position: relative;">
-                    <div style="min-width: max-content;">
+                <div class="agenda-container" style="background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); overflow-y: auto; overflow-x: auto; position: relative;">
+                    <div class="agenda-diaria-inner" style="min-width: 100%; width: max-content;">
                         <div class="agenda-header" id="agendaHeader" style="position: sticky; top: 0; z-index: 10; background: #f8f9fa; border-bottom: 1px solid #eee;">
                             <div class="hora-col">Hora</div>
                         </div>
@@ -307,9 +326,9 @@
             
             <!-- VISTA 2: AGENDA SEMANAL -->
             <div id="vistaSemanal" style="display: none;">
-                <div class="agenda-container" style="background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); overflow-y: auto; overflow-x: auto; max-height: 65vh; position: relative;">
-                    <div id="agendaSemanalHeader" style="position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 80px repeat(6, 1fr); background: #f8f9fa; border-bottom: 2px solid #eee; text-align: center; font-weight: bold;">
-                        <div class="hora-col" style="padding: 15px; border-right: 1px solid #eee;">Hora</div>
+                <div class="agenda-container" style="background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); overflow-y: auto; overflow-x: auto; position: relative;">
+                    <div id="agendaSemanalHeader" style="position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 58px repeat(6, 1fr); background: #f8f9fa; border-bottom: 2px solid #eee; text-align: center; font-weight: bold;">
+                        <div class="hora-col" style="padding: 8px 4px; border-right: 1px solid #eee;">Hora</div>
                         <!-- Los días (Lunes a Sábado) se inyectarán acá con sus fechas reales -->
                     </div>
                     <div id="agendaSemanalBody">
@@ -2530,7 +2549,7 @@
     <div id="toastContainer" class="toast-container"></div>
     
     <!-- Script Principal de la SPA (Controlador Front-End) -->
-    <script src="app.js?v=20261227-3"></script>
+    <script src="app.js?v=20261230-3"></script>
 
 </body>
 </html>
